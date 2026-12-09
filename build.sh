@@ -25,7 +25,8 @@ AK3_BRANCH="${AK3_BRANCH:-sky}"
 VARIANT="${VARIANT:-perf}"                 # perf | consolidate | nethunter
 DEVICE_NAME="${DEVICE_NAME:-sky}"
 BUILD_OOT_MODULES="${BUILD_OOT_MODULES:-true}"
-FAST_BUILD="${FAST_BUILD:-true}"           # Disable LTO & DWARF debug info for maximum build speed
+LTO_MODE="${LTO_MODE:-full}"               # full | thin | none
+STRIP_DEBUG="${STRIP_DEBUG:-true}"         # Disable DWARF/BTF/sanitizers for faster builds & lower RAM
 CLANG_TAG="${CLANG_TAG:-clang-r536225}"
 
 JOBS="${JOBS:-$(nproc)}"
@@ -107,12 +108,35 @@ log "Generating merged .config (${BASE_DEFCONFIG} + ${VENDOR_FRAG})..."
 KCONFIG_CONFIG="${OUT_DIR}/.config" ARCH=arm64 \
   ./scripts/kconfig/merge_config.sh -m -O "${OUT_DIR}" "${BASE_DEFCONFIG}" "${VENDOR_FRAG}"
 
-if [ "${FAST_BUILD}" = "true" ]; then
-  log "Applying fast-build config overrides (LTO_NONE + DEBUG_INFO_NONE)..."
+log "Configuring LTO mode (${LTO_MODE})..."
+case "${LTO_MODE}" in
+  full)
+    ./scripts/config --file "${OUT_DIR}/.config" \
+      --enable LTO_CLANG_FULL \
+      --disable LTO_CLANG_THIN \
+      --disable LTO_NONE
+    ;;
+  thin)
+    ./scripts/config --file "${OUT_DIR}/.config" \
+      --disable LTO_CLANG_FULL \
+      --enable LTO_CLANG_THIN \
+      --disable LTO_NONE
+    ;;
+  none)
+    ./scripts/config --file "${OUT_DIR}/.config" \
+      --disable LTO_CLANG_FULL \
+      --disable LTO_CLANG_THIN \
+      --enable LTO_NONE
+    ;;
+  *)
+    echo "Error: Invalid LTO_MODE '${LTO_MODE}' (use full, thin, or none)" >&2
+    exit 1
+    ;;
+esac
+
+if [ "${STRIP_DEBUG}" = "true" ]; then
+  log "Disabling DWARF debug info & sanitizers for faster ${LTO_MODE} LTO build..."
   ./scripts/config --file "${OUT_DIR}/.config" \
-    --disable LTO_CLANG_FULL \
-    --disable LTO_CLANG_THIN \
-    --enable LTO_NONE \
     --disable DEBUG_INFO \
     --disable DEBUG_INFO_DWARF5 \
     --disable DEBUG_INFO_DWARF4 \

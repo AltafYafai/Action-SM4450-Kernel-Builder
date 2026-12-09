@@ -27,11 +27,15 @@ on:
         required: true
         default: true
         type: boolean
-      fast_build:
-        description: 'Disable LTO & DWARF debug info for fastest build'
+      lto_mode:
+        description: 'Clang LTO mode'
         required: true
-        default: true
-        type: boolean
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - thin
+          - none
       release:
         description: 'Publish GitHub Release with flashable zip'
         required: true
@@ -69,9 +73,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: sm4450-ccache-${{ inputs.variant }}-${{ inputs.fast_build }}-${{ github.run_id }}
+          key: sm4450-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
           restore-keys: |
-            sm4450-ccache-${{ inputs.variant }}-${{ inputs.fast_build }}-
+            sm4450-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-
             sm4450-ccache-${{ inputs.variant }}-
 
       - name: Build SM4450 Kernel
@@ -82,7 +86,8 @@ jobs:
           VARIANT: ${{ inputs.variant }}
           DEVICE_NAME: ${{ inputs.device_name }}
           BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
-          FAST_BUILD: ${{ inputs.fast_build }}
+          LTO_MODE: ${{ inputs.lto_mode }}
+          STRIP_DEBUG: 'true'
           CCACHE_MAXSIZE: 2G
           CCACHE_COMPRESS: 1
         run: |
