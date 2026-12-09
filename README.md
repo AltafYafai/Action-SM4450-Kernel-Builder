@@ -22,4 +22,10 @@ GitHub Actions & local builder for **Xiaomi SM4450 (`sky` / `parrot` — Redmi 1
 chmod +x build.sh
 VARIANT=perf ./build.sh
 ```
-Outputs are written to `dist/`.
+Outputs are written to `dist/`:
+- `SM4450-*.zip` (AnyKernel3 flashable zip)
+- `boot.img` (fastboot flashable GKI boot v4)
+- `vendor_boot.img` (fastboot flashable vendor_boot v4)
+- `vendor_dlkm.img` (fastboot flashable vendor_dlkm ext4)
+- `dtbo.img` (fastboot flashable dtbo)
+- `Image` & `modules.tar.gz`

@@ -51,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl device-tree-compiler \
+            bc bison build-essential ccache cpio curl device-tree-compiler e2fsprogs \
             flex git libelf-dev libssl-dev lld llvm lz4 python3 unzip xz-utils zip zstd
 
       - name: Cache ccache
@@ -95,4 +95,8 @@ jobs:
           files: |
             dist/*.zip
             dist/Image
+            dist/boot.img
+            dist/vendor_boot.img
+            dist/vendor_dlkm.img
+            dist/dtbo.img
             dist/modules.tar.gz

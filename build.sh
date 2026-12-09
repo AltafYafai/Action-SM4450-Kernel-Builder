@@ -166,5 +166,109 @@ ZIP_NAME="SM4450-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
 
 (cd "${AK3_WORK}" && zip -r9 "${DIST_DIR}/${ZIP_NAME}" . -x '*.git*')
 
+# 8. Build separate fastboot images: dtbo.img, vendor_dlkm.img, vendor_boot.img
+TOOLS_DIR="${WORKDIR}/mkboot_tools"
+mkdir -p "${TOOLS_DIR}"
+
+if [ ! -f "${TOOLS_DIR}/mkbootimg.py" ]; then
+  log "Fetching AOSP mkbootimg.py..."
+  curl -fsSL "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/mkbootimg.py?format=TEXT" \
+    | base64 -d > "${TOOLS_DIR}/mkbootimg.py"
+  chmod +x "${TOOLS_DIR}/mkbootimg.py"
+fi
+
+if [ ! -f "${TOOLS_DIR}/mkdtboimg.py" ]; then
+  log "Fetching AOSP mkdtboimg.py..."
+  curl -fsSL "https://android.googlesource.com/platform/system/libufdt/+/refs/heads/main/utils/src/mkdtboimg.py?format=TEXT" \
+    | base64 -d > "${TOOLS_DIR}/mkdtboimg.py"
+  chmod +x "${TOOLS_DIR}/mkdtboimg.py"
+fi
+
+# 8a. dtbo.img
+DTBO_FILES=()
+while IFS= read -r -d '' f; do
+  DTBO_FILES+=("$f")
+done < <(find "${DIST_DIR}/dtbs" -maxdepth 1 -type f -name "*.dtbo" -print0 | sort -z)
+
+if [ "${#DTBO_FILES[@]}" -gt 0 ]; then
+  log "Building dtbo.img (${#DTBO_FILES[@]} overlays)..."
+  python3 "${TOOLS_DIR}/mkdtboimg.py" create "${DIST_DIR}/dtbo.img" --page_size=4096 "${DTBO_FILES[@]}"
+else
+  log "Warning: No .dtbo files found; skipping dtbo.img"
+fi
+
+# 8b. vendor_dlkm.img (ext4 filesystem image with /lib/modules)
+DLKM_STAGE="${WORKDIR}/vendor_dlkm_stage"
+rm -rf "${DLKM_STAGE}"
+mkdir -p "${DLKM_STAGE}/lib/modules"
+
+MOD_SRC_DIR="$(find "${MOD_STAGE}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+if [ -n "${MOD_SRC_DIR}" ]; then
+  log "Building vendor_dlkm.img..."
+  cp -a "${MOD_SRC_DIR}"/* "${DLKM_STAGE}/lib/modules/" 2>/dev/null || true
+  # Generate modules.load from all .ko files if missing
+  if [ ! -f "${DLKM_STAGE}/lib/modules/modules.load" ]; then
+    (cd "${DLKM_STAGE}/lib/modules" && find . -name "*.ko" | sed 's|^\./||' | sort > modules.load)
+  fi
+  DLKM_SIZE_MB=$(du -sm "${DLKM_STAGE}" | awk '{print $1 + 32}')
+  truncate -s "${DLKM_SIZE_MB}M" "${DIST_DIR}/vendor_dlkm.img"
+  mkfs.ext4 -q -F -L vendor_dlkm -b 4096 -d "${DLKM_STAGE}" "${DIST_DIR}/vendor_dlkm.img"
+else
+  log "Warning: No staged modules found; skipping vendor_dlkm.img"
+fi
+
+# 8c. vendor_boot.img (header v4, page size 4096, dtb + first-stage vendor ramdisk)
+if [ -f "${DIST_DIR}/dtb" ]; then
+  log "Building vendor_boot.img (header v4)..."
+  VRAM_STAGE="${WORKDIR}/vendor_ramdisk_stage"
+  rm -rf "${VRAM_STAGE}"
+  mkdir -p "${VRAM_STAGE}/lib/modules"
+
+  # Copy first-stage ramdisk modules listed in modules.list.msm.parrot if available
+  if [ -n "${MOD_SRC_DIR}" ] && [ -f "${WORKDIR}/kernel/modules.list.msm.parrot" ]; then
+    while IFS= read -r mod; do
+      mod="${mod##*/}"
+      [ -z "${mod}" ] && continue
+      found_ko="$(find "${MOD_SRC_DIR}" -name "${mod}" -print -quit || true)"
+      if [ -n "${found_ko}" ]; then
+        cp "${found_ko}" "${VRAM_STAGE}/lib/modules/"
+        echo "${mod}" >> "${VRAM_STAGE}/lib/modules/modules.load"
+      fi
+    done < "${WORKDIR}/kernel/modules.list.msm.parrot"
+    for meta in modules.dep modules.alias modules.softdep; do
+      [ -f "${MOD_SRC_DIR}/${meta}" ] && cp "${MOD_SRC_DIR}/${meta}" "${VRAM_STAGE}/lib/modules/"
+    done
+  fi
+
+  (cd "${VRAM_STAGE}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
+
+  VENDOR_CMDLINE="console=ttyMSM0,115200n8 earlycon bootconfig"
+  if [ "${VARIANT}" = "perf" ]; then
+    VENDOR_CMDLINE="nosoftlockup console=ttynull qcom_geni_serial.con_enabled=0 bootconfig"
+  fi
+
+  python3 "${TOOLS_DIR}/mkbootimg.py" \
+    --header_version 4 \
+    --pagesize 4096 \
+    --base 0x80000000 \
+    --dtb "${DIST_DIR}/dtb" \
+    --vendor_cmdline "${VENDOR_CMDLINE}" \
+    --ramdisk_type platform \
+    --vendor_ramdisk_fragment "${WORKDIR}/vendor_ramdisk.cpio.lz4" \
+    --vendor_boot "${DIST_DIR}/vendor_boot.img"
+else
+  log "Warning: dist/dtb not found; skipping vendor_boot.img"
+fi
+
+# 8d. boot.img (GKI boot image, header v4)
+log "Building boot.img (header v4)..."
+OS_PATCH_LEVEL="$(date -u +%Y-%m)"
+python3 "${TOOLS_DIR}/mkbootimg.py" \
+  --header_version 4 \
+  --kernel "${IMAGE_PATH}" \
+  --os_version 15.0.0 \
+  --os_patch_level "${OS_PATCH_LEVEL}" \
+  --output "${DIST_DIR}/boot.img"
+
 log "Build complete!"
 ls -lh "${DIST_DIR}"
