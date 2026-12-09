@@ -27,6 +27,11 @@ on:
         required: true
         default: true
         type: boolean
+      fast_build:
+        description: 'Disable LTO & DWARF debug info for fastest build'
+        required: true
+        default: true
+        type: boolean
       release:
         description: 'Publish GitHub Release with flashable zip'
         required: true
@@ -54,12 +59,19 @@ jobs:
             bc bison build-essential ccache cpio curl device-tree-compiler e2fsprogs \
             flex git libelf-dev libssl-dev lld llvm lz4 python3 unzip xz-utils zip zstd
 
+      - name: Cache AOSP Clang toolchain
+        uses: actions/cache@v4
+        with:
+          path: work/toolchain
+          key: sm4450-clang-r536225
+
       - name: Cache ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: sm4450-ccache-${{ inputs.variant }}-${{ github.run_id }}
+          key: sm4450-ccache-${{ inputs.variant }}-${{ inputs.fast_build }}-${{ github.run_id }}
           restore-keys: |
+            sm4450-ccache-${{ inputs.variant }}-${{ inputs.fast_build }}-
             sm4450-ccache-${{ inputs.variant }}-
 
       - name: Build SM4450 Kernel
@@ -70,6 +82,9 @@ jobs:
           VARIANT: ${{ inputs.variant }}
           DEVICE_NAME: ${{ inputs.device_name }}
           BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
+          FAST_BUILD: ${{ inputs.fast_build }}
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPRESS: 1
         run: |
           chmod +x build.sh
           ./build.sh
