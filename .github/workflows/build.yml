@@ -1,0 +1,98 @@
+name: Build SM4450 Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch for kernel / devicetrees / modules'
+        required: true
+        default: 'lineage-24.0'
+        type: string
+      variant:
+        description: 'Kernel config variant'
+        required: true
+        default: 'perf'
+        type: choice
+        options:
+          - perf
+          - consolidate
+          - nethunter
+      device_name:
+        description: 'Device codename for output zip'
+        required: true
+        default: 'sky'
+        type: string
+      build_oot_modules:
+        description: 'Build out-of-tree Xiaomi modules'
+        required: true
+        default: true
+        type: boolean
+      release:
+        description: 'Publish GitHub Release with flashable zip'
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Maximize runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Checkout builder
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl device-tree-compiler \
+            flex git libelf-dev libssl-dev lld llvm lz4 python3 unzip xz-utils zip zstd
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: sm4450-ccache-${{ inputs.variant }}-${{ github.run_id }}
+          restore-keys: |
+            sm4450-ccache-${{ inputs.variant }}-
+
+      - name: Build SM4450 Kernel
+        env:
+          KERNEL_BRANCH: ${{ inputs.branch }}
+          DTS_BRANCH: ${{ inputs.branch }}
+          MODULES_BRANCH: ${{ inputs.branch }}
+          VARIANT: ${{ inputs.variant }}
+          DEVICE_NAME: ${{ inputs.device_name }}
+          BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm4450-${{ inputs.device_name }}-${{ inputs.variant }}
+          path: dist/*
+          retention-days: 14
+
+      - name: Create GitHub Release
+        if: ${{ inputs.release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ inputs.device_name }}-${{ inputs.variant }}-${{ github.run_number }}
+          name: "SM4450 (${{ inputs.device_name }} / ${{ inputs.variant }}) #${{ github.run_number }}"
+          body: |
+            Automated SM4450 kernel build from:
+            - `AltafYafai/android_kernel_xiaomi_sm4450` (`${{ inputs.branch }}`)
+            - `AltafYafai/android_kernel_xiaomi_sm4450-devicetrees` (`${{ inputs.branch }}`)
+            - `AltafYafai/android_kernel_xiaomi_sm4450-modules` (`${{ inputs.branch }}`)
+          files: |
+            dist/*.zip
+            dist/Image
+            dist/modules.tar.gz
