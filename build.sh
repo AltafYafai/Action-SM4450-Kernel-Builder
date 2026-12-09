@@ -71,6 +71,16 @@ if [ ! -d "${WORKDIR}/AnyKernel3/.git" ]; then
   git clone --depth=1 --single-branch -b "${AK3_BRANCH}" "${AK3_REPO}" "${WORKDIR}/AnyKernel3"
 fi
 
+# Link/copy out-of-tree module bindings & dt-bindings headers so `make dtbs` resolves them
+log "Syncing module bindings & dt-bindings headers for dtbs..."
+mkdir -p "${WORKDIR}/kernel/scripts/dtc/include-prefixes/bindings"
+for bdir in "${WORKDIR}"/modules/qcom/opensource/*/include/bindings "${WORKDIR}"/modules/xiaomi/*/include/bindings; do
+  [ -d "${bdir}" ] && cp -rn "${bdir}"/* "${WORKDIR}/kernel/scripts/dtc/include-prefixes/bindings/" || true
+done
+for dtbdir in "${WORKDIR}"/modules/qcom/opensource/*/include/dt-bindings "${WORKDIR}"/modules/xiaomi/*/include/dt-bindings; do
+  [ -d "${dtbdir}" ] && cp -rn "${dtbdir}"/* "${WORKDIR}/kernel/include/dt-bindings/" || true
+done
+
 cd "${WORKDIR}/kernel"
 
 # 3. Configure kernel (GKI base + vendor/parrot_<variant>.config)
