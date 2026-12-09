@@ -173,15 +173,19 @@ make -j"${JOBS}" "${MAKE_ARGS[@]}" INSTALL_MOD_PATH="${MOD_STAGE}" modules_insta
 # 6. Build Out-of-Tree Xiaomi Modules (if enabled)
 if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules/xiaomi" ]; then
   log "Building out-of-tree Xiaomi modules..."
-  make -j"${JOBS}" "${MAKE_ARGS[@]}" \
+  if make -j"${JOBS}" "${MAKE_ARGS[@]}" \
     KERNEL_SRC="${WORKDIR}/kernel" \
     M="${WORKDIR}/modules/xiaomi" \
-    modules || log "Warning: Some OOT xiaomi modules failed; continuing with Image + DTBs."
-  make -j"${JOBS}" "${MAKE_ARGS[@]}" \
-    KERNEL_SRC="${WORKDIR}/kernel" \
-    M="${WORKDIR}/modules/xiaomi" \
-    INSTALL_MOD_PATH="${MOD_STAGE}" \
-    modules_install || true
+    EXTRA_CFLAGS="-I${WORKDIR}/modules/xiaomi/include" \
+    modules; then
+    make -j"${JOBS}" "${MAKE_ARGS[@]}" \
+      KERNEL_SRC="${WORKDIR}/kernel" \
+      M="${WORKDIR}/modules/xiaomi" \
+      INSTALL_MOD_PATH="${MOD_STAGE}" \
+      modules_install || true
+  else
+    log "Warning: Some OOT xiaomi modules failed; continuing with Image + DTBs."
+  fi
 fi
 
 # 7. Package Artifacts + AnyKernel3 Zip
@@ -223,11 +227,10 @@ ZIP_NAME="SM4450-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
 TOOLS_DIR="${WORKDIR}/mkboot_tools"
 mkdir -p "${TOOLS_DIR}"
 
-if [ ! -f "${TOOLS_DIR}/mkbootimg.py" ]; then
-  log "Fetching AOSP mkbootimg.py..."
-  curl -fsSL "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/mkbootimg.py?format=TEXT" \
-    | base64 -d > "${TOOLS_DIR}/mkbootimg.py"
-  chmod +x "${TOOLS_DIR}/mkbootimg.py"
+if [ ! -f "${TOOLS_DIR}/mkbootimg/mkbootimg.py" ]; then
+  log "Cloning AOSP mkbootimg..."
+  rm -rf "${TOOLS_DIR}/mkbootimg"
+  git clone --depth=1 --single-branch "https://android.googlesource.com/platform/system/tools/mkbootimg" "${TOOLS_DIR}/mkbootimg"
 fi
 
 if [ ! -f "${TOOLS_DIR}/mkdtboimg.py" ]; then
@@ -300,7 +303,7 @@ if [ -f "${DIST_DIR}/dtb" ]; then
     VENDOR_CMDLINE="nosoftlockup console=ttynull qcom_geni_serial.con_enabled=0 bootconfig"
   fi
 
-  python3 "${TOOLS_DIR}/mkbootimg.py" \
+  python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
     --header_version 4 \
     --pagesize 4096 \
     --base 0x80000000 \
@@ -316,7 +319,7 @@ fi
 # 8d. boot.img (GKI boot image, header v4)
 log "Building boot.img (header v4)..."
 OS_PATCH_LEVEL="$(date -u +%Y-%m)"
-python3 "${TOOLS_DIR}/mkbootimg.py" \
+python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
   --header_version 4 \
   --kernel "${IMAGE_PATH}" \
   --os_version 15.0.0 \
