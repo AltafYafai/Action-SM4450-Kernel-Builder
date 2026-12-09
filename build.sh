@@ -310,6 +310,7 @@ if [ -f "${DIST_DIR}/dtb" ]; then
     --dtb "${DIST_DIR}/dtb" \
     --vendor_cmdline "${VENDOR_CMDLINE}" \
     --ramdisk_type platform \
+    --ramdisk_name dlkm \
     --vendor_ramdisk_fragment "${WORKDIR}/vendor_ramdisk.cpio.lz4" \
     --vendor_boot "${DIST_DIR}/vendor_boot.img"
 else
