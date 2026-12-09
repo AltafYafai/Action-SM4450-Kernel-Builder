@@ -74,12 +74,13 @@ fi
 # Link/copy out-of-tree module bindings & dt-bindings headers so `make dtbs` resolves them
 log "Syncing module bindings & dt-bindings headers for dtbs..."
 mkdir -p "${WORKDIR}/kernel/scripts/dtc/include-prefixes/bindings"
-for bdir in "${WORKDIR}"/modules/qcom/opensource/*/include/bindings "${WORKDIR}"/modules/xiaomi/*/include/bindings; do
-  [ -d "${bdir}" ] && cp -rn "${bdir}"/* "${WORKDIR}/kernel/scripts/dtc/include-prefixes/bindings/" || true
-done
-for dtbdir in "${WORKDIR}"/modules/qcom/opensource/*/include/dt-bindings "${WORKDIR}"/modules/xiaomi/*/include/dt-bindings; do
-  [ -d "${dtbdir}" ] && cp -rn "${dtbdir}"/* "${WORKDIR}/kernel/include/dt-bindings/" || true
-done
+while IFS= read -r -d '' bdir; do
+  cp -r --update=none "${bdir}"/. "${WORKDIR}/kernel/scripts/dtc/include-prefixes/bindings/" || true
+done < <(find "${WORKDIR}/modules" -type d -name "bindings" -print0)
+
+while IFS= read -r -d '' dtbdir; do
+  cp -r --update=none "${dtbdir}"/. "${WORKDIR}/kernel/include/dt-bindings/" || true
+done < <(find "${WORKDIR}/modules" -type d -name "dt-bindings" -print0)
 
 cd "${WORKDIR}/kernel"
 
