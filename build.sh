@@ -162,7 +162,15 @@ make "${MAKE_ARGS[@]}" olddefconfig
 
 # 4. Build Kernel Image, DTBs, and In-Tree Modules
 log "Building Image, modules, and dtbs (-j${JOBS})..."
-make -j"${JOBS}" "${MAKE_ARGS[@]}" Image modules dtbs
+DTB_FLAGS=("CONFIG_XIAOMI_DEVICE_DTBS=y")
+if [ "${DEVICE_NAME}" = "sky" ]; then
+  DTB_FLAGS+=("CONFIG_SKY_DTB=y")
+elif [ "${DEVICE_NAME}" = "breeze" ]; then
+  DTB_FLAGS+=("CONFIG_BREEZE_DTB=y")
+elif [ "${DEVICE_NAME}" = "mist" ]; then
+  DTB_FLAGS+=("CONFIG_MIST_DTB=y")
+fi
+make -j"${JOBS}" "${MAKE_ARGS[@]}" "${DTB_FLAGS[@]}" Image modules dtbs
 
 # 5. Install In-Tree Modules
 MOD_STAGE="${WORKDIR}/modules_out"
@@ -197,13 +205,16 @@ fi
 
 cp "${IMAGE_PATH}" "${DIST_DIR}/Image"
 
-# Collect parrot DTBs & DTBOs
+# Collect device-specific DTBs & DTBOs (e.g. *sky*.dtb / *sky*.dtbo)
 mkdir -p "${DIST_DIR}/dtbs"
-find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
+  find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+fi
 
-# Create combined dtb if parrot DTBs exist
-if ls "${DIST_DIR}/dtbs/"*parrot*.dtb >/dev/null 2>&1; then
-  cat "${DIST_DIR}/dtbs/"*parrot*.dtb > "${DIST_DIR}/dtb"
+# Create combined dtb
+if ls "${DIST_DIR}/dtbs/"*.dtb >/dev/null 2>&1; then
+  cat "${DIST_DIR}/dtbs/"*.dtb > "${DIST_DIR}/dtb"
 fi
 
 # Package modules tarball
