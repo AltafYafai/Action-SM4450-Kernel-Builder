@@ -84,6 +84,9 @@ done < <(find "${WORKDIR}/modules" -type d -name "dt-bindings" -print0)
 
 cd "${WORKDIR}/kernel"
 
+# Prevent scripts/setlocalversion from appending '+' or dirty git suffixes
+touch .scmversion
+
 # 3. Configure kernel (GKI base + vendor/parrot_<variant>.config)
 BASE_DEFCONFIG="arch/arm64/configs/gki_defconfig"
 VENDOR_FRAG="arch/arm64/configs/vendor/parrot_${VARIANT}.config"
@@ -160,6 +163,10 @@ fi
 
 make "${MAKE_ARGS[@]}" olddefconfig
 
+# Set custom kernel localversion
+./scripts/config --file "${OUT_DIR}/.config" --set-str LOCALVERSION "-MiaKhalifa"
+make "${MAKE_ARGS[@]}" olddefconfig
+
 # 4. Build Kernel Image, DTBs, and In-Tree Modules
 log "Building Image, modules, and dtbs (-j${JOBS})..."
 DTB_FLAGS=("CONFIG_XIAOMI_DEVICE_DTBS=y")
@@ -220,17 +227,16 @@ fi
 # Package modules tarball
 tar -C "${MOD_STAGE}" -czf "${DIST_DIR}/modules.tar.gz" .
 
-# Build AnyKernel3 flashable zip
+# Build AnyKernel3 flashable zip (Image only — DTB lives in vendor_boot on SM4450 GKI)
 AK3_WORK="${WORKDIR}/ak3_pkg"
 rm -rf "${AK3_WORK}"
 cp -r "${WORKDIR}/AnyKernel3" "${AK3_WORK}"
 rm -rf "${AK3_WORK}/.git"
 cp "${IMAGE_PATH}" "${AK3_WORK}/Image"
-[ -f "${DIST_DIR}/dtb" ] && cp "${DIST_DIR}/dtb" "${AK3_WORK}/dtb"
 
 TIMESTAMP="$(date -u +%Y%m%d-%H%M)"
-KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease || echo '6.6')"
-ZIP_NAME="SM4450-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
+KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease || echo '6.6.162-MiaKhalifa')"
+ZIP_NAME="MiaKhalifa-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
 
 (cd "${AK3_WORK}" && zip -r9 "${DIST_DIR}/${ZIP_NAME}" . -x '*.git*')
 
