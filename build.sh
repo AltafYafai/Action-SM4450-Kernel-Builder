@@ -7,6 +7,7 @@ set -euo pipefail
 #   2. AltafYafai/android_kernel_xiaomi_sm4450-devicetrees
 #   3. AltafYafai/android_kernel_xiaomi_sm4450-modules
 
+BUILDER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKDIR="${WORKDIR:-$(pwd)/work}"
 OUT_DIR="${OUT_DIR:-${WORKDIR}/out}"
 DIST_DIR="${DIST_DIR:-$(pwd)/dist}"
@@ -227,19 +228,6 @@ fi
 # Package modules tarball
 tar -C "${MOD_STAGE}" -czf "${DIST_DIR}/modules.tar.gz" .
 
-# Build AnyKernel3 flashable zip (Image only — DTB lives in vendor_boot on SM4450 GKI)
-AK3_WORK="${WORKDIR}/ak3_pkg"
-rm -rf "${AK3_WORK}"
-cp -r "${WORKDIR}/AnyKernel3" "${AK3_WORK}"
-rm -rf "${AK3_WORK}/.git"
-cp "${IMAGE_PATH}" "${AK3_WORK}/Image"
-
-TIMESTAMP="$(date -u +%Y%m%d-%H%M)"
-KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease || echo '6.6.162-MiaKhalifa')"
-ZIP_NAME="MiaKhalifa-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
-
-(cd "${AK3_WORK}" && zip -r9 "${DIST_DIR}/${ZIP_NAME}" . -x '*.git*')
-
 # 8. Build separate fastboot images: dtbo.img, vendor_dlkm.img, vendor_boot.img
 TOOLS_DIR="${WORKDIR}/mkboot_tools"
 mkdir -p "${TOOLS_DIR}"
@@ -343,6 +331,28 @@ python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
   --os_version 15.0.0 \
   --os_patch_level "${OS_PATCH_LEVEL}" \
   --output "${DIST_DIR}/boot.img"
+
+# 9. Build AnyKernel3 flashable zip (Image + dtb + dtbo.img + vendor_dlkm.img + vendor_ramdisk modules)
+log "Packaging AnyKernel3 flashable zip..."
+AK3_WORK="${WORKDIR}/ak3_pkg"
+rm -rf "${AK3_WORK}"
+cp -r "${WORKDIR}/AnyKernel3" "${AK3_WORK}"
+rm -rf "${AK3_WORK}/.git"
+cp "${BUILDER_DIR}/anykernel.sh" "${AK3_WORK}/anykernel.sh"
+cp "${IMAGE_PATH}" "${AK3_WORK}/Image"
+[ -f "${DIST_DIR}/dtb" ] && cp "${DIST_DIR}/dtb" "${AK3_WORK}/dtb"
+[ -f "${DIST_DIR}/dtbo.img" ] && cp "${DIST_DIR}/dtbo.img" "${AK3_WORK}/dtbo.img"
+[ -f "${DIST_DIR}/vendor_dlkm.img" ] && cp "${DIST_DIR}/vendor_dlkm.img" "${AK3_WORK}/vendor_dlkm.img"
+if [ -d "${WORKDIR}/vendor_ramdisk_stage/lib/modules" ] && [ -n "$(ls -A "${WORKDIR}/vendor_ramdisk_stage/lib/modules" 2>/dev/null)" ]; then
+  mkdir -p "${AK3_WORK}/vendor_ramdisk_modules"
+  cp -a "${WORKDIR}/vendor_ramdisk_stage/lib/modules/"* "${AK3_WORK}/vendor_ramdisk_modules/"
+fi
+
+TIMESTAMP="$(date -u +%Y%m%d-%H%M)"
+KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease || echo '6.6.162-MiaKhalifa')"
+ZIP_NAME="MiaKhalifa-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
+
+(cd "${AK3_WORK}" && zip -r9 "${DIST_DIR}/${ZIP_NAME}" . -x '*.git*')
 
 log "Build complete!"
 ls -lh "${DIST_DIR}"
