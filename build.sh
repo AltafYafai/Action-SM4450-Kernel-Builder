@@ -230,14 +230,19 @@ build_oot_module() {
 }
 
 if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules" ]; then
+  # Some QCOM OOT trace headers (e.g. securemsm-kernel) use ../../../../sm4450-modules/... relative to kernel/include/trace
+  ln -sfn "${WORKDIR}/modules" "$(dirname "${WORKDIR}")/sm4450-modules"
+
   build_oot_module "qcom/opensource/mm-drivers/hw_fence" false \
     "MSM_HW_FENCE_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers/"
   build_oot_module "qcom/opensource/mm-drivers/msm_ext_display" false \
-    "MSM_EXT_DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers"
+    "MSM_EXT_DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers" \
+    "EXTRA_CFLAGS=-I${WORKDIR}/modules/qcom/opensource/mm-drivers/msm_ext_display/include"
   build_oot_module "qcom/opensource/mm-drivers/sync_fence" false \
     "SYNC_FENCE_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers/"
-  build_oot_module "qcom/opensource/securemsm-kernel" false \
-    "SSG_MODULE_ROOT=${WORKDIR}/modules/qcom/opensource/securemsm-kernel"
+  build_oot_module "qcom/opensource/securemsm-kernel" true \
+    "SSG_MODULE_ROOT=${WORKDIR}/modules/qcom/opensource/securemsm-kernel" \
+    "CONFIG_DISABLE_TEST_MODULES=y"
   build_oot_module "qcom/opensource/mmrm-driver" false \
     "MMRM_ROOT=${WORKDIR}/modules/qcom/opensource/mmrm-driver"
   build_oot_module "qcom/opensource/synx-kernel" false
