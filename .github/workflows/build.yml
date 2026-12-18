@@ -30,7 +30,7 @@ on:
       lto_mode:
         description: 'Clang LTO mode'
         required: true
-        default: 'full'
+        default: 'thin'
         type: choice
         options:
           - full
@@ -72,7 +72,7 @@ jobs:
       - name: Cache ccache
         uses: actions/cache@v4
         with:
-          path: ~/.ccache
+          path: ${{ github.workspace }}/.ccache
           key: sm4450-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
           restore-keys: |
             sm4450-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-
@@ -88,6 +88,7 @@ jobs:
           BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
           LTO_MODE: ${{ inputs.lto_mode }}
           STRIP_DEBUG: 'true'
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
           CCACHE_MAXSIZE: 2G
           CCACHE_COMPRESS: 1
         run: |

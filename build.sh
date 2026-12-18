@@ -26,7 +26,7 @@ AK3_BRANCH="${AK3_BRANCH:-sky}"
 VARIANT="${VARIANT:-perf}"                 # perf | consolidate | nethunter
 DEVICE_NAME="${DEVICE_NAME:-sky}"
 BUILD_OOT_MODULES="${BUILD_OOT_MODULES:-true}"
-LTO_MODE="${LTO_MODE:-full}"               # full | thin | none
+LTO_MODE="${LTO_MODE:-thin}"               # full | thin | none
 STRIP_DEBUG="${STRIP_DEBUG:-true}"         # Disable DWARF/BTF/sanitizers for faster builds & lower RAM
 CLANG_TAG="${CLANG_TAG:-clang-r536225}"
 
