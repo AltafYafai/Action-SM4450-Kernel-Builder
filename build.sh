@@ -184,24 +184,77 @@ make -j"${JOBS}" "${MAKE_ARGS[@]}" "${DTB_FLAGS[@]}" Image modules dtbs
 MOD_STAGE="${WORKDIR}/modules_out"
 rm -rf "${MOD_STAGE}"
 mkdir -p "${MOD_STAGE}"
-make -j"${JOBS}" "${MAKE_ARGS[@]}" INSTALL_MOD_PATH="${MOD_STAGE}" modules_install
+make -j"${JOBS}" "${MAKE_ARGS[@]}" INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${MOD_STAGE}" modules_install
 
-# 6. Build Out-of-Tree Xiaomi Modules (if enabled)
-if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules/xiaomi" ]; then
-  log "Building out-of-tree Xiaomi modules..."
+# 6. Build Out-of-Tree QCOM / NXP / Xiaomi Modules (if enabled)
+KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease || echo '6.6.162-MiaKhalifa')"
+
+EXTRA_SYMS=""
+build_oot_module() {
+  local rel_dir="$1"
+  local required="${2:-false}"
+  shift 2
+  local mod_dir="${WORKDIR}/modules/${rel_dir}"
+  if [ ! -d "${mod_dir}" ]; then
+    return 0
+  fi
+
+  log "Building OOT module: ${rel_dir}..."
+  local sym_args=()
+  if [ -n "${EXTRA_SYMS}" ]; then
+    sym_args=("KBUILD_EXTRA_SYMBOLS=${EXTRA_SYMS}")
+  fi
+
   if make -j"${JOBS}" "${MAKE_ARGS[@]}" \
     KERNEL_SRC="${WORKDIR}/kernel" \
-    M="${WORKDIR}/modules/xiaomi" \
-    EXTRA_CFLAGS="-I${WORKDIR}/modules/xiaomi/include" \
+    M="${mod_dir}" \
+    "${sym_args[@]}" \
+    "$@" \
     modules; then
     make -j"${JOBS}" "${MAKE_ARGS[@]}" \
       KERNEL_SRC="${WORKDIR}/kernel" \
-      M="${WORKDIR}/modules/xiaomi" \
+      M="${mod_dir}" \
+      INSTALL_MOD_STRIP=1 \
       INSTALL_MOD_PATH="${MOD_STAGE}" \
       modules_install || true
+    if [ -f "${mod_dir}/Module.symvers" ]; then
+      EXTRA_SYMS="${EXTRA_SYMS:+${EXTRA_SYMS} }${mod_dir}/Module.symvers"
+    fi
   else
-    log "Warning: Some OOT xiaomi modules failed; continuing with Image + DTBs."
+    if [ "${required}" = "true" ]; then
+      echo "Error: Required OOT module '${rel_dir}' failed to build." >&2
+      exit 1
+    fi
+    log "Warning: OOT module '${rel_dir}' failed; continuing."
   fi
+}
+
+if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules" ]; then
+  build_oot_module "qcom/opensource/mm-drivers/hw_fence" false
+  build_oot_module "qcom/opensource/mm-drivers/msm_ext_display" false
+  build_oot_module "qcom/opensource/mm-drivers/sync_fence" false
+  build_oot_module "qcom/opensource/securemsm-kernel" false
+  build_oot_module "qcom/opensource/mmrm-driver" false
+  build_oot_module "qcom/opensource/synx-kernel" false
+  build_oot_module "qcom/opensource/spu-kernel" false
+  build_oot_module "qcom/opensource/display-drivers" true \
+    "DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/display-drivers"
+  build_oot_module "qcom/opensource/graphics-kernel" false \
+    "KGSL_PATH=${WORKDIR}/modules/qcom/opensource/graphics-kernel"
+  build_oot_module "qcom/opensource/video-driver" false \
+    "VIDEO_ROOT=${WORKDIR}/modules/qcom/opensource/video-driver"
+  build_oot_module "qcom/opensource/camera-kernel" false \
+    "CAMERA_KERNEL_ROOT=${WORKDIR}/modules/qcom/opensource/camera-kernel" \
+    "KERNEL_ROOT=${WORKDIR}/kernel"
+  build_oot_module "qcom/opensource/audio-kernel" false \
+    "AUDIO_ROOT=${WORKDIR}/modules/qcom/opensource/audio-kernel"
+  build_oot_module "qcom/opensource/bt-kernel" false
+  build_oot_module "qcom/opensource/dsp-kernel" false
+  build_oot_module "qcom/opensource/dataipa" false
+  build_oot_module "nxp/opensource/driver" false \
+    "NFC_ROOT=${WORKDIR}/modules/nxp/opensource/driver"
+  build_oot_module "xiaomi" false \
+    "EXTRA_CFLAGS=-I${WORKDIR}/modules/xiaomi/include"
 fi
 
 # 7. Package Artifacts + AnyKernel3 Zip
@@ -213,11 +266,14 @@ fi
 
 cp "${IMAGE_PATH}" "${DIST_DIR}/Image"
 
-# Collect device-specific DTBs & DTBOs (e.g. *sky*.dtb / *sky*.dtbo)
+# Collect device-specific top-level DTBs & DTBOs (e.g. ravelin-sky-*.dtb / ravelin-sky-*.dtbo)
 mkdir -p "${DIST_DIR}/dtbs"
-find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
-  find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+  find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+fi
+if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
+  find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 fi
 
 # Create combined dtb
@@ -258,7 +314,25 @@ else
   log "Warning: No .dtbo files found; skipping dtbo.img"
 fi
 
-# 8b. vendor_dlkm.img (ext4 filesystem image with /lib/modules)
+# Helper: generate flat modules.dep, modules.alias, modules.softdep for a directory of *.ko files
+generate_flat_mod_deps() {
+  local target_dir="$1"
+  local tmp_depmod="${WORKDIR}/depmod_tmp"
+  rm -rf "${tmp_depmod}"
+  mkdir -p "${tmp_depmod}/lib/modules/${KVER}"
+  cp -a "${target_dir}/"*.ko "${tmp_depmod}/lib/modules/${KVER}/" 2>/dev/null || return 0
+  if PATH="/sbin:/usr/sbin:${PATH}" command -v depmod >/dev/null 2>&1; then
+    PATH="/sbin:/usr/sbin:${PATH}" depmod -b "${tmp_depmod}" "${KVER}"
+    for meta in modules.dep modules.alias modules.softdep; do
+      if [ -f "${tmp_depmod}/lib/modules/${KVER}/${meta}" ]; then
+        cp "${tmp_depmod}/lib/modules/${KVER}/${meta}" "${target_dir}/"
+      fi
+    done
+  fi
+  rm -rf "${tmp_depmod}"
+}
+
+# 8b. vendor_dlkm.img (ext4 filesystem image with flat /lib/modules/*.ko)
 DLKM_STAGE="${WORKDIR}/vendor_dlkm_stage"
 rm -rf "${DLKM_STAGE}"
 mkdir -p "${DLKM_STAGE}/lib/modules"
@@ -266,11 +340,26 @@ mkdir -p "${DLKM_STAGE}/lib/modules"
 MOD_SRC_DIR="$(find "${MOD_STAGE}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
 if [ -n "${MOD_SRC_DIR}" ]; then
   log "Building vendor_dlkm.img..."
-  cp -a "${MOD_SRC_DIR}"/* "${DLKM_STAGE}/lib/modules/" 2>/dev/null || true
-  # Generate modules.load from all .ko files if missing
-  if [ ! -f "${DLKM_STAGE}/lib/modules/modules.load" ]; then
-    (cd "${DLKM_STAGE}/lib/modules" && find . -name "*.ko" | sed 's|^\./||' | sort > modules.load)
-  fi
+  find "${MOD_SRC_DIR}" -type f -name "*.ko" -exec cp -f {} "${DLKM_STAGE}/lib/modules/" \;
+  generate_flat_mod_deps "${DLKM_STAGE}/lib/modules"
+
+  # Build modules.load excluding first-stage vendor_boot & system_dlkm modules
+  EXCLUDE_MODS="${WORKDIR}/exclude_dlkm_modules.txt"
+  : > "${EXCLUDE_MODS}"
+  for list_file in "${WORKDIR}/kernel/modules.list.msm.parrot" "${WORKDIR}/kernel/android/gki_system_dlkm_modules"; do
+    if [ -f "${list_file}" ]; then
+      sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's|.*/||' "${list_file}" >> "${EXCLUDE_MODS}"
+    fi
+  done
+  (
+    cd "${DLKM_STAGE}/lib/modules"
+    if [ -s "${EXCLUDE_MODS}" ]; then
+      find . -maxdepth 1 -type f -name "*.ko" -printf "%f\n" | sort | grep -Fxv -f "${EXCLUDE_MODS}" > modules.load || true
+    else
+      find . -maxdepth 1 -type f -name "*.ko" -printf "%f\n" | sort > modules.load
+    fi
+  )
+
   DLKM_SIZE_MB=$(du -sm "${DLKM_STAGE}" | awk '{print $1 + 32}')
   truncate -s "${DLKM_SIZE_MB}M" "${DIST_DIR}/vendor_dlkm.img"
   mkfs.ext4 -q -F -L vendor_dlkm -b 4096 -d "${DLKM_STAGE}" "${DIST_DIR}/vendor_dlkm.img"
@@ -288,17 +377,17 @@ if [ -f "${DIST_DIR}/dtb" ]; then
   # Copy first-stage ramdisk modules listed in modules.list.msm.parrot if available
   if [ -n "${MOD_SRC_DIR}" ] && [ -f "${WORKDIR}/kernel/modules.list.msm.parrot" ]; then
     while IFS= read -r mod; do
+      mod="${mod%%#*}"
       mod="${mod##*/}"
+      mod="${mod//[[:space:]]/}"
       [ -z "${mod}" ] && continue
       found_ko="$(find "${MOD_SRC_DIR}" -name "${mod}" -print -quit || true)"
       if [ -n "${found_ko}" ]; then
-        cp "${found_ko}" "${VRAM_STAGE}/lib/modules/"
+        cp -f "${found_ko}" "${VRAM_STAGE}/lib/modules/"
         echo "${mod}" >> "${VRAM_STAGE}/lib/modules/modules.load"
       fi
     done < "${WORKDIR}/kernel/modules.list.msm.parrot"
-    for meta in modules.dep modules.alias modules.softdep; do
-      [ -f "${MOD_SRC_DIR}/${meta}" ] && cp "${MOD_SRC_DIR}/${meta}" "${VRAM_STAGE}/lib/modules/"
-    done
+    generate_flat_mod_deps "${VRAM_STAGE}/lib/modules"
   fi
 
   (cd "${VRAM_STAGE}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
