@@ -36,6 +36,16 @@ on:
           - full
           - thin
           - none
+      stock_boot_url:
+        description: 'Optional URL to stock ROM boot.img (preserves ramdisk via AOSP mkbootimg)'
+        required: false
+        default: ''
+        type: string
+      stock_vendor_boot_url:
+        description: 'Optional URL to stock ROM vendor_boot.img (injects modules cleanly via AOSP mkbootimg)'
+        required: false
+        default: ''
+        type: string
       release:
         description: 'Publish GitHub Release with flashable zip'
         required: true
@@ -60,7 +70,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl device-tree-compiler e2fsprogs \
+            bc bison build-essential ccache cpio curl device-tree-compiler e2fsprogs erofs-utils \
             flex git kmod libelf-dev libssl-dev lld llvm lz4 python3 unzip xz-utils zip zstd
 
       - name: Cache AOSP Clang toolchain
@@ -87,6 +97,8 @@ jobs:
           DEVICE_NAME: ${{ inputs.device_name }}
           BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
           LTO_MODE: ${{ inputs.lto_mode }}
+          STOCK_BOOT_URL: ${{ inputs.stock_boot_url }}
+          STOCK_VENDOR_BOOT_URL: ${{ inputs.stock_vendor_boot_url }}
           STRIP_DEBUG: 'true'
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           CCACHE_MAXSIZE: 2G

@@ -378,9 +378,15 @@ if [ -n "${MOD_SRC_DIR}" ]; then
     fi
   )
 
-  DLKM_SIZE_MB=$(du -sm "${DLKM_STAGE}" | awk '{print $1 + 32}')
-  truncate -s "${DLKM_SIZE_MB}M" "${DIST_DIR}/vendor_dlkm.img"
-  mkfs.ext4 -q -F -L vendor_dlkm -b 4096 -d "${DLKM_STAGE}" "${DIST_DIR}/vendor_dlkm.img"
+  if command -v mkfs.erofs >/dev/null 2>&1; then
+    log "Building vendor_dlkm.img (EROFS)..."
+    mkfs.erofs -zlz4hc "${DIST_DIR}/vendor_dlkm.img" "${DLKM_STAGE}"
+  else
+    log "Building vendor_dlkm.img (ext4)..."
+    DLKM_SIZE_MB=$(du -sm "${DLKM_STAGE}" | awk '{print $1 + 32}')
+    truncate -s "${DLKM_SIZE_MB}M" "${DIST_DIR}/vendor_dlkm.img"
+    mkfs.ext4 -q -F -L vendor_dlkm -b 4096 -d "${DLKM_STAGE}" "${DIST_DIR}/vendor_dlkm.img"
+  fi
 else
   log "Warning: No staged modules found; skipping vendor_dlkm.img"
 fi
@@ -477,21 +483,69 @@ PYEOF
 
   (cd "${VRAM_STAGE}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
 
-  VENDOR_CMDLINE="console=ttyMSM0,115200n8 earlycon bootconfig"
-  if [ "${VARIANT}" = "perf" ]; then
-    VENDOR_CMDLINE="nosoftlockup console=ttynull qcom_geni_serial.con_enabled=0 bootconfig"
+  cat > "${WORKDIR}/vendor_bootconfig.txt" <<'EOF'
+androidboot.hardware=qcom
+androidboot.memcg=1
+androidboot.usbcontroller=a600000.dwc3
+androidboot.load_modules_parallel=true
+androidboot.serialconsole=0
+EOF
+
+  # If STOCK_VENDOR_BOOT_IMG (or STOCK_VENDOR_BOOT_URL) is provided, inject our modules into it cleanly via AOSP mkbootimg
+  if [ -n "${STOCK_VENDOR_BOOT_URL:-}" ] && [ -z "${STOCK_VENDOR_BOOT_IMG:-}" ]; then
+    STOCK_VENDOR_BOOT_IMG="${WORKDIR}/stock_vendor_boot.img"
+    curl -fsSL "${STOCK_VENDOR_BOOT_URL}" -o "${STOCK_VENDOR_BOOT_IMG}"
   fi
 
-  python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
-    --header_version 4 \
-    --pagesize 4096 \
-    --base 0x80000000 \
-    --dtb "${DIST_DIR}/dtb" \
-    --vendor_cmdline "${VENDOR_CMDLINE}" \
-    --ramdisk_type platform \
-    --ramdisk_name dlkm \
-    --vendor_ramdisk_fragment "${WORKDIR}/vendor_ramdisk.cpio.lz4" \
-    --vendor_boot "${DIST_DIR}/vendor_boot.img"
+  if [ -n "${STOCK_VENDOR_BOOT_IMG:-}" ] && [ -f "${STOCK_VENDOR_BOOT_IMG}" ]; then
+    log "Repacking stock vendor_boot.img with updated modules via AOSP mkbootimg..."
+    SVBOOT_UNPACK="${WORKDIR}/stock_vboot_unpack"
+    SVBOOT_ROOT="${WORKDIR}/stock_vboot_root"
+    rm -rf "${SVBOOT_UNPACK}" "${SVBOOT_ROOT}"
+    mkdir -p "${SVBOOT_UNPACK}" "${SVBOOT_ROOT}"
+    python3 "${TOOLS_DIR}/mkbootimg/unpack_bootimg.py" --boot_img "${STOCK_VENDOR_BOOT_IMG}" --out "${SVBOOT_UNPACK}"
+
+    if [ -f "${SVBOOT_UNPACK}/vendor_ramdisk00" ]; then
+      lz4 -df "${SVBOOT_UNPACK}/vendor_ramdisk00" "${WORKDIR}/stock_vram.cpio"
+      (cd "${SVBOOT_ROOT}" && cpio -idmu --quiet < "${WORKDIR}/stock_vram.cpio")
+      rm -rf "${SVBOOT_ROOT}/lib/modules"
+      mkdir -p "${SVBOOT_ROOT}/lib/modules"
+      cp -a "${VRAM_STAGE}/lib/modules/"* "${SVBOOT_ROOT}/lib/modules/"
+      (cd "${SVBOOT_ROOT}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/repacked_vram.cpio.lz4")
+
+      python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
+        --header_version 4 \
+        --pagesize 4096 \
+        --base 0x00000000 \
+        --kernel_offset 0x00008000 \
+        --ramdisk_offset 0x01000000 \
+        --tags_offset 0x00000100 \
+        --dtb_offset 0x01f00000 \
+        --dtb "${SVBOOT_UNPACK}/dtb" \
+        --vendor_cmdline " bootconfig" \
+        --vendor_bootconfig "${SVBOOT_UNPACK}/bootconfig" \
+        --ramdisk_type platform \
+        --ramdisk_name "" \
+        --vendor_ramdisk_fragment "${WORKDIR}/repacked_vram.cpio.lz4" \
+        --vendor_boot "${DIST_DIR}/vendor_boot.img"
+    fi
+  else
+    python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
+      --header_version 4 \
+      --pagesize 4096 \
+      --base 0x00000000 \
+      --kernel_offset 0x00008000 \
+      --ramdisk_offset 0x01000000 \
+      --tags_offset 0x00000100 \
+      --dtb_offset 0x01f00000 \
+      --dtb "${DIST_DIR}/dtb" \
+      --vendor_cmdline " bootconfig" \
+      --vendor_bootconfig "${WORKDIR}/vendor_bootconfig.txt" \
+      --ramdisk_type platform \
+      --ramdisk_name "" \
+      --vendor_ramdisk_fragment "${WORKDIR}/vendor_ramdisk.cpio.lz4" \
+      --vendor_boot "${DIST_DIR}/vendor_boot.img"
+  fi
 else
   log "Warning: dist/dtb not found; skipping vendor_boot.img"
 fi
@@ -499,12 +553,34 @@ fi
 # 8d. boot.img (GKI boot image, header v4)
 log "Building boot.img (header v4)..."
 OS_PATCH_LEVEL="$(date -u +%Y-%m)"
-python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
-  --header_version 4 \
-  --kernel "${IMAGE_PATH}" \
-  --os_version 15.0.0 \
-  --os_patch_level "${OS_PATCH_LEVEL}" \
-  --output "${DIST_DIR}/boot.img"
+if [ -n "${STOCK_BOOT_URL:-}" ] && [ -z "${STOCK_BOOT_IMG:-}" ]; then
+  STOCK_BOOT_IMG="${WORKDIR}/stock_boot.img"
+  curl -fsSL "${STOCK_BOOT_URL}" -o "${STOCK_BOOT_IMG}"
+fi
+
+if [ -n "${STOCK_BOOT_IMG:-}" ] && [ -f "${STOCK_BOOT_IMG}" ]; then
+  log "Repacking stock boot.img with new kernel Image via AOSP mkbootimg..."
+  SBOOT_UNPACK="${WORKDIR}/stock_boot_unpack"
+  rm -rf "${SBOOT_UNPACK}"
+  mkdir -p "${SBOOT_UNPACK}"
+  python3 "${TOOLS_DIR}/mkbootimg/unpack_bootimg.py" --boot_img "${STOCK_BOOT_IMG}" --out "${SBOOT_UNPACK}"
+  RAMDISK_ARG=()
+  [ -f "${SBOOT_UNPACK}/ramdisk" ] && RAMDISK_ARG=(--ramdisk "${SBOOT_UNPACK}/ramdisk")
+  python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
+    --header_version 4 \
+    --kernel "${IMAGE_PATH}" \
+    "${RAMDISK_ARG[@]}" \
+    --os_version "${OS_VERSION:-17.0.0}" \
+    --os_patch_level "${OS_PATCH_LEVEL}" \
+    --output "${DIST_DIR}/boot.img"
+else
+  python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
+    --header_version 4 \
+    --kernel "${IMAGE_PATH}" \
+    --os_version "${OS_VERSION:-17.0.0}" \
+    --os_patch_level "${OS_PATCH_LEVEL}" \
+    --output "${DIST_DIR}/boot.img"
+fi
 
 # 9. Build AnyKernel3 flashable zip (Image + vendor_dlkm.img + vendor_ramdisk modules; preserve ROM dtb/dtbo)
 log "Packaging AnyKernel3 flashable zip..."
