@@ -333,12 +333,15 @@ else
 fi
 
 # Helper: generate flat modules.dep, modules.alias, modules.softdep for a directory of *.ko files
+# Optional 2nd arg: path prefix for modules.dep entries (e.g. "/lib/modules/" or "/vendor_dlkm/lib/modules/")
 generate_flat_mod_deps() {
   local target_dir="$1"
+  local mod_prefix="${2:-}"
   local tmp_depmod="${WORKDIR}/depmod_tmp"
   rm -rf "${tmp_depmod}"
   mkdir -p "${tmp_depmod}/lib/modules/${KVER}"
   cp -a "${target_dir}/"*.ko "${tmp_depmod}/lib/modules/${KVER}/" 2>/dev/null || return 0
+  : > "${tmp_depmod}/lib/modules/${KVER}/modules.order"
   if PATH="/sbin:/usr/sbin:${PATH}" command -v depmod >/dev/null 2>&1; then
     PATH="/sbin:/usr/sbin:${PATH}" depmod -b "${tmp_depmod}" "${KVER}"
     for meta in modules.dep modules.alias modules.softdep; do
@@ -346,11 +349,34 @@ generate_flat_mod_deps() {
         cp "${tmp_depmod}/lib/modules/${KVER}/${meta}" "${target_dir}/"
       fi
     done
+    if [ -n "${mod_prefix}" ] && [ -f "${target_dir}/modules.dep" ]; then
+      python3 - "${target_dir}/modules.dep" "${mod_prefix}" <<'PYEOF'
+import os, sys
+dep_path, prefix = sys.argv[1:3]
+if not prefix.endswith("/"):
+    prefix += "/"
+lines = []
+with open(dep_path) as f:
+    for line in f:
+        line = line.strip()
+        if ":" not in line:
+            continue
+        mod, rest = line.split(":", 1)
+        mod_b = prefix + os.path.basename(mod.strip())
+        deps_b = [prefix + os.path.basename(x) for x in rest.split() if x.strip()]
+        if deps_b:
+            lines.append(f"{mod_b}: {' '.join(deps_b)}\n")
+        else:
+            lines.append(f"{mod_b}:\n")
+with open(dep_path, "w") as f:
+    f.writelines(lines)
+PYEOF
+    fi
   fi
   rm -rf "${tmp_depmod}"
 }
 
-# 8b. vendor_dlkm.img (ext4 filesystem image with flat /lib/modules/*.ko)
+# 8b. vendor_dlkm.img (EROFS filesystem image with flat /lib/modules/*.ko)
 DLKM_STAGE="${WORKDIR}/vendor_dlkm_stage"
 rm -rf "${DLKM_STAGE}"
 mkdir -p "${DLKM_STAGE}/lib/modules"
@@ -359,14 +385,15 @@ MOD_SRC_DIR="$(find "${MOD_STAGE}/lib/modules" -mindepth 1 -maxdepth 1 -type d |
 if [ -n "${MOD_SRC_DIR}" ]; then
   log "Building vendor_dlkm.img..."
   find "${MOD_SRC_DIR}" -type f -name "*.ko" -exec cp -f {} "${DLKM_STAGE}/lib/modules/" \;
-  generate_flat_mod_deps "${DLKM_STAGE}/lib/modules"
+  generate_flat_mod_deps "${DLKM_STAGE}/lib/modules" "/vendor_dlkm/lib/modules/"
+  [ -f "${BUILDER_DIR}/config/modules.blocklist" ] && cp -f "${BUILDER_DIR}/config/modules.blocklist" "${DLKM_STAGE}/lib/modules/"
 
   # Build modules.load excluding first-stage vendor_boot & system_dlkm modules
   EXCLUDE_MODS="${WORKDIR}/exclude_dlkm_modules.txt"
   : > "${EXCLUDE_MODS}"
-  for list_file in "${WORKDIR}/kernel/modules.list.msm.parrot" "${WORKDIR}/kernel/android/gki_system_dlkm_modules"; do
+  for list_file in "${BUILDER_DIR}/config/vendor_boot_modules.load" "${WORKDIR}/kernel/modules.list.msm.parrot" "${WORKDIR}/kernel/android/gki_system_dlkm_modules"; do
     if [ -f "${list_file}" ]; then
-      sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's|.*/||' "${list_file}" >> "${EXCLUDE_MODS}"
+      sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's|.*/||' -e 's/$/.ko/' -e 's/\.ko\.ko$/.ko/' "${list_file}" >> "${EXCLUDE_MODS}"
     fi
   done
   (
@@ -398,49 +425,40 @@ if [ -f "${DIST_DIR}/dtb" ]; then
   rm -rf "${VRAM_STAGE}"
   mkdir -p "${VRAM_STAGE}/lib/modules"
 
-  # Copy first-stage ramdisk modules (modules.list.msm.parrot + display/touch/USB/QSEECOM + transitive deps)
-  if [ -n "${MOD_SRC_DIR}" ] && [ -f "${WORKDIR}/kernel/modules.list.msm.parrot" ]; then
+  # Copy first-stage + recovery modules matching stock LineageOS 24.0 vendor_boot architecture
+  if [ -n "${MOD_SRC_DIR}" ]; then
     SEED_MODS="${WORKDIR}/vram_seed_modules.txt"
     : > "${SEED_MODS}"
-    while IFS= read -r mod; do
-      mod="${mod%%#*}"
-      mod="${mod##*/}"
-      mod="${mod//[[:space:]]/}"
-      [ -n "${mod}" ] && echo "${mod}" >> "${SEED_MODS}"
-    done < "${WORKDIR}/kernel/modules.list.msm.parrot"
+    for list_file in \
+      "${BUILDER_DIR}/config/vendor_boot_modules.load" \
+      "${BUILDER_DIR}/config/vendor_boot_modules.load.recovery" \
+      "${WORKDIR}/kernel/modules.list.msm.parrot"; do
+      if [ -f "${list_file}" ]; then
+        sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's|.*/||' -e 's/$/.ko/' -e 's/\.ko\.ko$/.ko/' "${list_file}" >> "${SEED_MODS}"
+      fi
+    done
 
     for extra_mod in \
-      zsmalloc.ko \
-      thermal_config.ko \
-      tmecom-intf.ko \
-      xhci-sideband.ko \
-      usb_f_cdev.ko \
-      usb_f_ccid.ko \
-      sync_fence.ko \
-      msm_ext_display.ko \
-      qseecom_dlkm.ko \
-      smcinvoke_dlkm.ko \
       hdcp_qseecom_dlkm.ko \
+      ktd3136_bl.ko \
+      ocp2131_bias.ko \
       xiaomi_panel_notifier.ko \
       xiaomi_touch_notifier.ko \
       xiaomi_headset_touch_notifier.ko \
       xiaomi_usb_touch_notifier.ko \
-      xiaomi_touch.ko \
       fts_8720.ko \
-      fts_8725.ko \
       nvt_36672c.ko \
-      nvt_36672c_n19.ko \
-      goodix_core.ko \
-      ktd3136_bl.ko \
-      ocp2131_bias.ko \
+      xiaomi_touch.ko \
       msm_drm.ko; do
       echo "${extra_mod}" >> "${SEED_MODS}"
     done
 
-    # Expand transitive dependencies from DLKM_STAGE/lib/modules/modules.dep
-    python3 - "${SEED_MODS}" "${DLKM_STAGE}/lib/modules" "${VRAM_STAGE}/lib/modules" <<'PYEOF'
+    # Expand transitive dependencies from DLKM_STAGE/lib/modules/modules.dep & copy all .ko files
+    python3 - "${SEED_MODS}" "${DLKM_STAGE}/lib/modules" "${VRAM_STAGE}/lib/modules" \
+      "${BUILDER_DIR}/config/vendor_boot_modules.load" \
+      "${BUILDER_DIR}/config/vendor_boot_modules.load.recovery" <<'PYEOF'
 import os, shutil, sys
-seed_file, dlkm_dir, vram_dir = sys.argv[1:4]
+seed_file, dlkm_dir, vram_dir, stock_load_file, stock_rec_file = sys.argv[1:6]
 dep_file = os.path.join(dlkm_dir, "modules.dep")
 deps = {}
 if os.path.exists(dep_file):
@@ -452,33 +470,59 @@ if os.path.exists(dep_file):
             mod, rest = line.split(":", 1)
             deps[os.path.basename(mod.strip())] = [os.path.basename(x) for x in rest.split() if x.strip()]
 
-ordered = []
-seen = set()
-def add_mod(m):
-    if m in seen:
+copied = set()
+def copy_with_deps(m):
+    if m in copied:
         return
-    seen.add(m)
+    copied.add(m)
     for d in deps.get(m, []):
-        add_mod(d)
-    if os.path.exists(os.path.join(dlkm_dir, m)):
-        ordered.append(m)
+        copy_with_deps(d)
+    src = os.path.join(dlkm_dir, m)
+    if os.path.exists(src):
+        shutil.copy2(src, os.path.join(vram_dir, m))
 
 with open(seed_file) as f:
     for line in f:
         m = line.strip()
         if m:
-            add_mod(m)
+            copy_with_deps(m)
 
-with open(os.path.join(vram_dir, "modules.load"), "w") as out:
-    for m in ordered:
-        shutil.copy2(os.path.join(dlkm_dir, m), os.path.join(vram_dir, m))
-        out.write(m + "\n")
+present = {f for f in os.listdir(vram_dir) if f.endswith(".ko")}
+
+# Write modules.load WITHOUT .ko suffix (exact match to LineageOS 24.0 vendor_boot)
+if os.path.exists(stock_load_file):
+    load_entries = []
+    with open(stock_load_file) as f:
+        for line in f:
+            name = line.strip()
+            if not name or name.startswith("#"):
+                continue
+            base = name[:-3] if name.endswith(".ko") else name
+            if (base + ".ko") in present:
+                load_entries.append(base)
+    with open(os.path.join(vram_dir, "modules.load"), "w") as out:
+        for entry in load_entries:
+            out.write(entry + "\n")
+
+# Write modules.load.recovery WITH .ko suffix (exact match to LineageOS 24.0 vendor_boot)
+if os.path.exists(stock_rec_file):
+    rec_entries = []
+    with open(stock_rec_file) as f:
+        for line in f:
+            name = line.strip()
+            if not name or name.startswith("#"):
+                continue
+            ko = name if name.endswith(".ko") else (name + ".ko")
+            if ko in present:
+                rec_entries.append(ko)
+    with open(os.path.join(vram_dir, "modules.load.recovery"), "w") as out:
+        for entry in rec_entries:
+            out.write(entry + "\n")
+print(f"Staged {len(present)} .ko files in vendor_boot/lib/modules")
 PYEOF
 
-    generate_flat_mod_deps "${VRAM_STAGE}/lib/modules"
-    if [ -f "${VRAM_STAGE}/lib/modules/modules.load" ]; then
-      cp -f "${VRAM_STAGE}/lib/modules/modules.load" "${VRAM_STAGE}/lib/modules/modules.load.recovery"
-    fi
+    generate_flat_mod_deps "${VRAM_STAGE}/lib/modules" "/lib/modules/"
+    [ -f "${BUILDER_DIR}/config/modules.blocklist" ] && cp -f "${BUILDER_DIR}/config/modules.blocklist" "${VRAM_STAGE}/lib/modules/"
   fi
 
   (cd "${VRAM_STAGE}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
