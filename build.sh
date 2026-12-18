@@ -26,8 +26,9 @@ AK3_BRANCH="${AK3_BRANCH:-sky}"
 VARIANT="${VARIANT:-perf}"                 # perf | consolidate | nethunter
 DEVICE_NAME="${DEVICE_NAME:-sky}"
 BUILD_OOT_MODULES="${BUILD_OOT_MODULES:-true}"
-LTO_MODE="${LTO_MODE:-thin}"               # full | thin | none
-STRIP_DEBUG="${STRIP_DEBUG:-true}"         # Disable DWARF/BTF/sanitizers for faster builds & lower RAM
+LTO_MODE="${LTO_MODE:-none}"               # full | thin | none
+STRIP_DEBUG="${STRIP_DEBUG:-false}"        # Disable DWARF/BTF/sanitizers for faster builds & lower RAM
+MATCH_STOCK_CONFIG="${MATCH_STOCK_CONFIG:-true}" # Match stock LineageOS 24.0 IKCONFIG defaults
 CLANG_TAG="${CLANG_TAG:-clang-r536225}"
 
 JOBS="${JOBS:-$(nproc)}"
@@ -160,6 +161,22 @@ if [ "${STRIP_DEBUG}" = "true" ]; then
     --disable KASAN \
     --disable KCSAN \
     --disable UBSAN
+fi
+
+if [ "${MATCH_STOCK_CONFIG}" = "true" ]; then
+  log "Matching stock LineageOS 24.0 kernel config options..."
+  ./scripts/config --file "${OUT_DIR}/.config" \
+    --disable SCHED_WLT \
+    --disable SCHED_CASS \
+    --disable QCOM_DYNAMIC_RAMOOPS \
+    --disable QCOM_PMIC_ECID \
+    --disable WQ_POWER_EFFICIENT_DEFAULT \
+    --disable DEFAULT_BBR \
+    --enable DEFAULT_CUBIC \
+    --set-str DEFAULT_TCP_CONG "cubic" \
+    --disable NET_SCH_DEFAULT \
+    --disable DEFAULT_FQ_CODEL \
+    --enable MODULE_ALLOW_BTF_MISMATCH
 fi
 
 make "${MAKE_ARGS[@]}" olddefconfig
