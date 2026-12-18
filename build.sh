@@ -265,9 +265,12 @@ if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules" ]; then
     "KERNEL_ROOT=${WORKDIR}/kernel"
   build_oot_module "qcom/opensource/audio-kernel" false \
     "AUDIO_ROOT=${WORKDIR}/modules/qcom/opensource/audio-kernel"
-  build_oot_module "qcom/opensource/bt-kernel" false
-  build_oot_module "qcom/opensource/dsp-kernel" false
-  build_oot_module "qcom/opensource/dataipa" false
+  build_oot_module "qcom/opensource/bt-kernel" false \
+    "EXTRA_CFLAGS=-I${WORKDIR}/modules/qcom/opensource/bt-kernel/pwr"
+  build_oot_module "qcom/opensource/dsp-kernel" false \
+    "DSP_ROOT=${WORKDIR}/modules/qcom/opensource/dsp-kernel"
+  build_oot_module "qcom/opensource/dataipa" false \
+    "M=../modules/qcom/opensource/dataipa"
   build_oot_module "nxp/opensource/driver" false \
     "NFC_ROOT=${WORKDIR}/modules/nxp/opensource/driver"
 fi
@@ -402,6 +405,26 @@ if [ -f "${DIST_DIR}/dtb" ]; then
         echo "${mod}" >> "${VRAM_STAGE}/lib/modules/modules.load"
       fi
     done < "${WORKDIR}/kernel/modules.list.msm.parrot"
+    # Also include display driver & its OOT dependencies in vendor_boot first-stage ramdisk
+    for disp_mod in \
+      sync_fence.ko \
+      msm_ext_display.ko \
+      hdcp_qseecom_dlkm.ko \
+      xiaomi_panel_notifier.ko \
+      xiaomi_touch_notifier.ko \
+      xiaomi_headset_touch_notifier.ko \
+      xiaomi_usb_touch_notifier.ko \
+      ktd3136_bl.ko \
+      ocp2131_bias.ko \
+      msm_drm.ko; do
+      found_ko="$(find "${MOD_SRC_DIR}" -name "${disp_mod}" -print -quit || true)"
+      if [ -n "${found_ko}" ]; then
+        cp -f "${found_ko}" "${VRAM_STAGE}/lib/modules/"
+        if ! grep -Fxq "${disp_mod}" "${VRAM_STAGE}/lib/modules/modules.load" 2>/dev/null; then
+          echo "${disp_mod}" >> "${VRAM_STAGE}/lib/modules/modules.load"
+        fi
+      fi
+    done
     generate_flat_mod_deps "${VRAM_STAGE}/lib/modules"
   fi
 
