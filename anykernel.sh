@@ -37,12 +37,11 @@ else
   flash_boot
 fi
 
-# 2. Flash vendor_dlkm and dtbo if bundled (no-op if write_boot already flashed them)
+# 2. Flash vendor_dlkm if bundled (no-op if write_boot already flashed it)
 flash_generic vendor_dlkm;
-flash_generic dtbo;
 
-# 3. Patch vendor_boot in-place: update dtb and dlkm modules while preserving ROM fstab/ramdisk
-if [ -f "$AKHOME/dtb" ] || [ -d "$AKHOME/vendor_ramdisk_modules" ]; then
+# 3. Patch vendor_boot in-place: update dlkm modules while preserving ROM dtb and fstab/ramdisk
+if [ -d "$AKHOME/vendor_ramdisk_modules" ] && [ -n "$(ls -A "$AKHOME/vendor_ramdisk_modules" 2>/dev/null)" ]; then
   vboot_block=""
   for path in /dev/block/by-name /dev/block/bootdevice/by-name; do
     for name in vendor_boot vendor_boot$SLOT; do
@@ -65,10 +64,6 @@ if [ -f "$AKHOME/dtb" ] || [ -d "$AKHOME/vendor_ramdisk_modules" ]; then
 
   dd if="$vboot_block" of=vendor_boot.img bs=1048576 || abort "- Failed to dump vendor_boot. Aborting..."
   "$BIN/magiskboot" unpack vendor_boot.img || abort "- Failed to unpack vendor_boot. Aborting..."
-
-  if [ -f "$AKHOME/dtb" ]; then
-    cp -f "$AKHOME/dtb" dtb
-  fi
 
   if [ -d "$AKHOME/vendor_ramdisk_modules" ] && [ -n "$(ls -A "$AKHOME/vendor_ramdisk_modules" 2>/dev/null)" ]; then
     target_cpio=""

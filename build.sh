@@ -426,6 +426,9 @@ if [ -f "${DIST_DIR}/dtb" ]; then
       fi
     done
     generate_flat_mod_deps "${VRAM_STAGE}/lib/modules"
+    if [ -f "${VRAM_STAGE}/lib/modules/modules.load" ]; then
+      cp -f "${VRAM_STAGE}/lib/modules/modules.load" "${VRAM_STAGE}/lib/modules/modules.load.recovery"
+    fi
   fi
 
   (cd "${VRAM_STAGE}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
@@ -459,7 +462,7 @@ python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
   --os_patch_level "${OS_PATCH_LEVEL}" \
   --output "${DIST_DIR}/boot.img"
 
-# 9. Build AnyKernel3 flashable zip (Image + dtb + dtbo.img + vendor_dlkm.img + vendor_ramdisk modules)
+# 9. Build AnyKernel3 flashable zip (Image + vendor_dlkm.img + vendor_ramdisk modules; preserve ROM dtb/dtbo)
 log "Packaging AnyKernel3 flashable zip..."
 AK3_WORK="${WORKDIR}/ak3_pkg"
 rm -rf "${AK3_WORK}"
@@ -467,8 +470,6 @@ cp -r "${WORKDIR}/AnyKernel3" "${AK3_WORK}"
 rm -rf "${AK3_WORK}/.git"
 cp "${BUILDER_DIR}/anykernel.sh" "${AK3_WORK}/anykernel.sh"
 cp "${IMAGE_PATH}" "${AK3_WORK}/Image"
-[ -f "${DIST_DIR}/dtb" ] && cp "${DIST_DIR}/dtb" "${AK3_WORK}/dtb"
-[ -f "${DIST_DIR}/dtbo.img" ] && cp "${DIST_DIR}/dtbo.img" "${AK3_WORK}/dtbo.img"
 [ -f "${DIST_DIR}/vendor_dlkm.img" ] && cp "${DIST_DIR}/vendor_dlkm.img" "${AK3_WORK}/vendor_dlkm.img"
 if [ -d "${WORKDIR}/vendor_ramdisk_stage/lib/modules" ] && [ -n "$(ls -A "${WORKDIR}/vendor_ramdisk_stage/lib/modules" 2>/dev/null)" ]; then
   mkdir -p "${AK3_WORK}/vendor_ramdisk_modules"
