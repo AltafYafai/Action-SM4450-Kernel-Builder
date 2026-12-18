@@ -230,15 +230,25 @@ build_oot_module() {
 }
 
 if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules" ]; then
-  build_oot_module "qcom/opensource/mm-drivers/hw_fence" false
-  build_oot_module "qcom/opensource/mm-drivers/msm_ext_display" false
-  build_oot_module "qcom/opensource/mm-drivers/sync_fence" false
-  build_oot_module "qcom/opensource/securemsm-kernel" false
-  build_oot_module "qcom/opensource/mmrm-driver" false
+  build_oot_module "qcom/opensource/mm-drivers/hw_fence" false \
+    "MSM_HW_FENCE_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers/"
+  build_oot_module "qcom/opensource/mm-drivers/msm_ext_display" false \
+    "MSM_EXT_DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers"
+  build_oot_module "qcom/opensource/mm-drivers/sync_fence" false \
+    "SYNC_FENCE_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers/"
+  build_oot_module "qcom/opensource/securemsm-kernel" false \
+    "SSG_MODULE_ROOT=${WORKDIR}/modules/qcom/opensource/securemsm-kernel"
+  build_oot_module "qcom/opensource/mmrm-driver" false \
+    "MMRM_ROOT=${WORKDIR}/modules/qcom/opensource/mmrm-driver"
   build_oot_module "qcom/opensource/synx-kernel" false
   build_oot_module "qcom/opensource/spu-kernel" false
   build_oot_module "qcom/opensource/display-drivers" true \
-    "DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/display-drivers"
+    "DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/display-drivers" \
+    "CONFIG_DRM_MSM=m"
+  if [ -z "$(find "${MOD_STAGE}" -name "msm_drm.ko" -print -quit)" ]; then
+    echo "Error: msm_drm.ko was not built/installed by display-drivers!" >&2
+    exit 1
+  fi
   build_oot_module "qcom/opensource/graphics-kernel" false \
     "KGSL_PATH=${WORKDIR}/modules/qcom/opensource/graphics-kernel"
   build_oot_module "qcom/opensource/video-driver" false \
