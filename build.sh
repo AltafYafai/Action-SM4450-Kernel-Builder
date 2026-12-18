@@ -392,39 +392,83 @@ if [ -f "${DIST_DIR}/dtb" ]; then
   rm -rf "${VRAM_STAGE}"
   mkdir -p "${VRAM_STAGE}/lib/modules"
 
-  # Copy first-stage ramdisk modules listed in modules.list.msm.parrot if available
+  # Copy first-stage ramdisk modules (modules.list.msm.parrot + display/touch/USB/QSEECOM + transitive deps)
   if [ -n "${MOD_SRC_DIR}" ] && [ -f "${WORKDIR}/kernel/modules.list.msm.parrot" ]; then
+    SEED_MODS="${WORKDIR}/vram_seed_modules.txt"
+    : > "${SEED_MODS}"
     while IFS= read -r mod; do
       mod="${mod%%#*}"
       mod="${mod##*/}"
       mod="${mod//[[:space:]]/}"
-      [ -z "${mod}" ] && continue
-      found_ko="$(find "${MOD_SRC_DIR}" -name "${mod}" -print -quit || true)"
-      if [ -n "${found_ko}" ]; then
-        cp -f "${found_ko}" "${VRAM_STAGE}/lib/modules/"
-        echo "${mod}" >> "${VRAM_STAGE}/lib/modules/modules.load"
-      fi
+      [ -n "${mod}" ] && echo "${mod}" >> "${SEED_MODS}"
     done < "${WORKDIR}/kernel/modules.list.msm.parrot"
-    # Also include display driver & its OOT dependencies in vendor_boot first-stage ramdisk
-    for disp_mod in \
+
+    for extra_mod in \
+      zsmalloc.ko \
+      thermal_config.ko \
+      tmecom-intf.ko \
+      xhci-sideband.ko \
+      usb_f_cdev.ko \
+      usb_f_ccid.ko \
       sync_fence.ko \
       msm_ext_display.ko \
+      qseecom_dlkm.ko \
+      smcinvoke_dlkm.ko \
       hdcp_qseecom_dlkm.ko \
       xiaomi_panel_notifier.ko \
       xiaomi_touch_notifier.ko \
       xiaomi_headset_touch_notifier.ko \
       xiaomi_usb_touch_notifier.ko \
+      xiaomi_touch.ko \
+      fts_8720.ko \
+      fts_8725.ko \
+      nvt_36672c.ko \
+      nvt_36672c_n19.ko \
+      goodix_core.ko \
       ktd3136_bl.ko \
       ocp2131_bias.ko \
       msm_drm.ko; do
-      found_ko="$(find "${MOD_SRC_DIR}" -name "${disp_mod}" -print -quit || true)"
-      if [ -n "${found_ko}" ]; then
-        cp -f "${found_ko}" "${VRAM_STAGE}/lib/modules/"
-        if ! grep -Fxq "${disp_mod}" "${VRAM_STAGE}/lib/modules/modules.load" 2>/dev/null; then
-          echo "${disp_mod}" >> "${VRAM_STAGE}/lib/modules/modules.load"
-        fi
-      fi
+      echo "${extra_mod}" >> "${SEED_MODS}"
     done
+
+    # Expand transitive dependencies from DLKM_STAGE/lib/modules/modules.dep
+    python3 - "${SEED_MODS}" "${DLKM_STAGE}/lib/modules" "${VRAM_STAGE}/lib/modules" <<'PYEOF'
+import os, shutil, sys
+seed_file, dlkm_dir, vram_dir = sys.argv[1:4]
+dep_file = os.path.join(dlkm_dir, "modules.dep")
+deps = {}
+if os.path.exists(dep_file):
+    with open(dep_file) as f:
+        for line in f:
+            line = line.strip()
+            if ":" not in line:
+                continue
+            mod, rest = line.split(":", 1)
+            deps[os.path.basename(mod.strip())] = [os.path.basename(x) for x in rest.split() if x.strip()]
+
+ordered = []
+seen = set()
+def add_mod(m):
+    if m in seen:
+        return
+    seen.add(m)
+    for d in deps.get(m, []):
+        add_mod(d)
+    if os.path.exists(os.path.join(dlkm_dir, m)):
+        ordered.append(m)
+
+with open(seed_file) as f:
+    for line in f:
+        m = line.strip()
+        if m:
+            add_mod(m)
+
+with open(os.path.join(vram_dir, "modules.load"), "w") as out:
+    for m in ordered:
+        shutil.copy2(os.path.join(dlkm_dir, m), os.path.join(vram_dir, m))
+        out.write(m + "\n")
+PYEOF
+
     generate_flat_mod_deps "${VRAM_STAGE}/lib/modules"
     if [ -f "${VRAM_STAGE}/lib/modules/modules.load" ]; then
       cp -f "${VRAM_STAGE}/lib/modules/modules.load" "${VRAM_STAGE}/lib/modules/modules.load.recovery"
