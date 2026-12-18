@@ -243,6 +243,8 @@ if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules" ]; then
   build_oot_module "qcom/opensource/securemsm-kernel" true \
     "SSG_MODULE_ROOT=${WORKDIR}/modules/qcom/opensource/securemsm-kernel" \
     "CONFIG_DISABLE_TEST_MODULES=y"
+  build_oot_module "xiaomi" true \
+    "EXTRA_CFLAGS=-I${WORKDIR}/modules/xiaomi/include"
   build_oot_module "qcom/opensource/mmrm-driver" false \
     "MMRM_ROOT=${WORKDIR}/modules/qcom/opensource/mmrm-driver"
   build_oot_module "qcom/opensource/synx-kernel" false
@@ -268,8 +270,6 @@ if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules" ]; then
   build_oot_module "qcom/opensource/dataipa" false
   build_oot_module "nxp/opensource/driver" false \
     "NFC_ROOT=${WORKDIR}/modules/nxp/opensource/driver"
-  build_oot_module "xiaomi" false \
-    "EXTRA_CFLAGS=-I${WORKDIR}/modules/xiaomi/include"
 fi
 
 # 7. Package Artifacts + AnyKernel3 Zip
