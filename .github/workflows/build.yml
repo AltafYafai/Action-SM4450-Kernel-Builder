@@ -160,7 +160,7 @@ jobs:
             - `AltafYafai/android_kernel_xiaomi_sm4450-devicetrees` (`${{ inputs.branch }}`)
             - `AltafYafai/android_kernel_xiaomi_sm4450-modules` (`${{ inputs.branch }}`)
 
-            Reference: `suvojeet-sengupta/device_xiaomi_sky-kernel` (`calcite-6.6`) + `device_xiaomi_sky_aospa` (`calcite-6.6`).
+            Reference: `AltafYafai/device_xiaomi_sky-kernel` (`calcite-6.6`) + `AltafYafai/device_xiaomi_sky_aospa` (`calcite-6.6`).
           files: |
             dist/*.zip
             dist/Image

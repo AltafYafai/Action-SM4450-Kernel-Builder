@@ -2,8 +2,8 @@
 
 GitHub Actions & local builder for **Xiaomi SM4450 (`sky` / `parrot` — Redmi 12 5G / POCO M6 Pro 5G)** targeting **AOSPA `calcite-6.6`** ONLY, matched against:
 
-- [`suvojeet-sengupta/device_xiaomi_sky-kernel`](https://github.com/suvojeet-sengupta/device_xiaomi_sky-kernel) (`calcite-6.6`)
-- [`suvojeet-sengupta/device_xiaomi_sky_aospa`](https://github.com/suvojeet-sengupta/device_xiaomi_sky_aospa) (`calcite-6.6`)
+- [`AltafYafai/device_xiaomi_sky-kernel`](https://github.com/AltafYafai/device_xiaomi_sky-kernel) (`calcite-6.6`)
+- [`AltafYafai/device_xiaomi_sky_aospa`](https://github.com/AltafYafai/device_xiaomi_sky_aospa) (`calcite-6.6`)
 
 Source repositories:
 - [`AltafYafai/android_kernel_xiaomi_sm4450`](https://github.com/AltafYafai/android_kernel_xiaomi_sm4450)
