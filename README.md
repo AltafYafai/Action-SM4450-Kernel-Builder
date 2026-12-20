@@ -19,7 +19,9 @@ Source repositories:
    - `device_name`: `sky`
    - `build_oot_modules`: `true`
    - `strict_dlkm_modules`: `true`
-   - `lto_mode`: `none` (matches AOSPA `Suvkernel-3.0`)
+   - `lto_mode`: `full` (default; `thin` | `none`)
+   - `strip_debug`: `true` (default — drops DWARF5/BTF/KASAN_HW_TAGS/UBSAN while keeping `CFI_CLANG` & `MODVERSIONS`)
+   - Toolchain: `clang-r596125` (Clang 22.0.2 from `refs/tags/android-17.0.0_r2`)
    - `release`: `true` / `false`
 3. Download the flashable AnyKernel3 `.zip` (or individual `ext4` / `boot` images) from **Releases** or workflow **Artifacts**.
 

@@ -28,10 +28,11 @@ VARIANT="${VARIANT:-perf}"                       # perf | consolidate | nethunte
 DEVICE_NAME="${DEVICE_NAME:-sky}"
 BUILD_OOT_MODULES="${BUILD_OOT_MODULES:-true}"
 STRICT_DLKM_MODULES="${STRICT_DLKM_MODULES:-true}"
-LTO_MODE="${LTO_MODE:-none}"                     # full | thin | none (AOSPA stock uses none)
-STRIP_DEBUG="${STRIP_DEBUG:-false}"              # AOSPA stock keeps DWARF5/BTF/KASAN_HW_TAGS/UBSAN
+LTO_MODE="${LTO_MODE:-full}"                     # full | thin | none
+STRIP_DEBUG="${STRIP_DEBUG:-true}"               # Drop DWARF5/BTF/KASAN_HW_TAGS/UBSAN (SM4450 lacks MTE; keeps CFI/MODVERSIONS)
 LOCALVERSION_STR="${LOCALVERSION_STR:--MiaKhalifa}"
-CLANG_TAG="${CLANG_TAG:-clang-r536225}"
+CLANG_TAG="${CLANG_TAG:-clang-r596125}"
+CLANG_REF="${CLANG_REF:-refs/tags/android-17.0.0_r2}"
 
 # Exact AOSPA calcite-6.6 kernel cmdline (from device_xiaomi_sky_aospa/BoardConfig.mk)
 AOSPA_VENDOR_CMDLINE="firmware_class.path=/vendor/firmware fw_devlink.sync_state=timeout rcutree.enable_rcu_lazy=1 bootconfig"
@@ -51,8 +52,8 @@ mkdir -p "${WORKDIR}" "${OUT_DIR}" "${DIST_DIR}" "${TOOLCHAIN_DIR}"
 
 # 1. Fetch AOSP Clang toolchain if not already present
 if [ ! -x "${TOOLCHAIN_DIR}/bin/clang" ]; then
-  log "Downloading AOSP Clang (${CLANG_TAG})..."
-  CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/${CLANG_TAG}.tar.gz"
+  log "Downloading AOSP Clang (${CLANG_TAG} from ${CLANG_REF})..."
+  CLANG_URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/${CLANG_REF}/${CLANG_TAG}.tar.gz"
   curl -fsSL "${CLANG_URL}" -o "${WORKDIR}/clang.tar.gz"
   tar -xzf "${WORKDIR}/clang.tar.gz" -C "${TOOLCHAIN_DIR}"
   rm -f "${WORKDIR}/clang.tar.gz"
@@ -157,19 +158,22 @@ case "${LTO_MODE}" in
 esac
 
 if [ "${STRIP_DEBUG}" = "true" ]; then
-  log "Disabling DWARF debug info & sanitizers..."
+  log "Disabling DWARF debug info, BTF, and KASAN/KCSAN/UBSAN sanitizers (keeping CFI_CLANG & MODVERSIONS)..."
   ./scripts/config --file "${OUT_DIR}/.config" \
     --disable DEBUG_INFO \
     --disable DEBUG_INFO_DWARF5 \
     --disable DEBUG_INFO_DWARF4 \
     --disable DEBUG_INFO_BTF \
+    --disable DEBUG_INFO_BTF_MODULES \
     --enable DEBUG_INFO_NONE \
     --disable KASAN \
+    --disable KASAN_HW_TAGS \
     --disable KCSAN \
-    --disable UBSAN
+    --disable UBSAN \
+    --disable UBSAN_TRAP
 fi
 
-# Preserve AOSPA calcite-6.6 config defaults explicitly (do NOT disable WLT/CASS/BBR/FQ_CODEL/BTF/KASAN/UBSAN)
+# Preserve AOSPA calcite-6.6 scheduler/network/ABI defaults explicitly
 ./scripts/config --file "${OUT_DIR}/.config" \
   --enable SCHED_WLT \
   --enable SCHED_CASS \

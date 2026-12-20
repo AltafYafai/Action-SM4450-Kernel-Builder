@@ -33,14 +33,19 @@ on:
         default: true
         type: boolean
       lto_mode:
-        description: 'Clang LTO mode (AOSPA stock uses none)'
+        description: 'Clang LTO mode'
         required: true
-        default: 'none'
+        default: 'full'
         type: choice
         options:
-          - none
-          - thin
           - full
+          - thin
+          - none
+      strip_debug:
+        description: 'Disable DWARF5/BTF/KASAN_HW_TAGS/UBSAN (recommended for SM4450 + Full LTO; keeps CFI & MODVERSIONS)'
+        required: true
+        default: true
+        type: boolean
       localversion:
         description: 'Kernel LOCALVERSION suffix'
         required: false
@@ -68,9 +73,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Maximize runner disk space
+      - name: Maximize runner disk space & add 8 GB swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
           df -h
 
       - name: Checkout builder
@@ -87,17 +97,17 @@ jobs:
         uses: actions/cache@v4
         with:
           path: work/toolchain
-          key: sm4450-clang-r536225
+          key: sm4450-clang-r596125
 
       - name: Restore ccache
         id: ccache
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: sm4450-aospa-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
+          key: sm4450-aospa-ccache-r596125-${{ inputs.variant }}-${{ inputs.lto_mode }}-sd${{ inputs.strip_debug }}-${{ github.run_id }}
           restore-keys: |
-            sm4450-aospa-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-
-            sm4450-aospa-ccache-${{ inputs.variant }}-
+            sm4450-aospa-ccache-r596125-${{ inputs.variant }}-${{ inputs.lto_mode }}-sd${{ inputs.strip_debug }}-
+            sm4450-aospa-ccache-r596125-${{ inputs.variant }}-${{ inputs.lto_mode }}-
 
       - name: Build SM4450 Kernel (AOSPA)
         env:
@@ -109,10 +119,12 @@ jobs:
           BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
           STRICT_DLKM_MODULES: ${{ inputs.strict_dlkm_modules }}
           LTO_MODE: ${{ inputs.lto_mode }}
+          STRIP_DEBUG: ${{ inputs.strip_debug }}
+          CLANG_TAG: clang-r596125
+          CLANG_REF: refs/tags/android-17.0.0_r2
           LOCALVERSION_STR: ${{ inputs.localversion }}
           STOCK_BOOT_URL: ${{ inputs.stock_boot_url }}
           STOCK_VENDOR_BOOT_URL: ${{ inputs.stock_vendor_boot_url }}
-          STRIP_DEBUG: 'false'
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           CCACHE_MAXSIZE: 2G
           CCACHE_COMPRESS: 1
@@ -125,7 +137,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: sm4450-aospa-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
+          key: sm4450-aospa-ccache-r596125-${{ inputs.variant }}-${{ inputs.lto_mode }}-sd${{ inputs.strip_debug }}-${{ github.run_id }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -141,7 +153,7 @@ jobs:
           tag_name: build-aospa-${{ inputs.device_name }}-${{ inputs.variant }}-${{ github.run_number }}
           name: "SM4450 AOSPA (${{ inputs.device_name }} / ${{ inputs.variant }}) #${{ github.run_number }}"
           body: |
-            Automated **AOSPA calcite-6.6** SM4450 kernel build from:
+            Automated **AOSPA calcite-6.6** SM4450 kernel build (`clang-r596125` / LTO: `${{ inputs.lto_mode }}` / strip_debug: `${{ inputs.strip_debug }}`) from:
             - `AltafYafai/android_kernel_xiaomi_sm4450` (`${{ inputs.branch }}`)
             - `AltafYafai/android_kernel_xiaomi_sm4450-devicetrees` (`${{ inputs.branch }}`)
             - `AltafYafai/android_kernel_xiaomi_sm4450-modules` (`${{ inputs.branch }}`)
