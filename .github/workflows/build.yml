@@ -8,6 +8,11 @@ on:
         required: true
         default: 'lineage-24.0'
         type: string
+      kernel_branch:
+        description: 'Optional override branch for kernel repo only (defaults to branch input)'
+        required: false
+        default: ''
+        type: string
       variant:
         description: 'Kernel config variant'
         required: true
@@ -112,7 +117,7 @@ jobs:
 
       - name: Build SM4450 Kernel (AOSPA)
         env:
-          KERNEL_BRANCH: ${{ inputs.branch }}
+          KERNEL_BRANCH: ${{ inputs.kernel_branch || inputs.branch }}
           DTS_BRANCH: ${{ inputs.branch }}
           MODULES_BRANCH: ${{ inputs.branch }}
           VARIANT: ${{ inputs.variant }}
