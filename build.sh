@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # SM4450 (Xiaomi Redmi 12 5G / POCO M6 Pro 5G - sky / parrot) Kernel Builder
+# Target: AOSPA calcite-6.6 ONLY
 # Combines:
 #   1. AltafYafai/android_kernel_xiaomi_sm4450
 #   2. AltafYafai/android_kernel_xiaomi_sm4450-devicetrees
@@ -23,18 +24,27 @@ DTS_BRANCH="${DTS_BRANCH:-lineage-24.0}"
 MODULES_BRANCH="${MODULES_BRANCH:-lineage-24.0}"
 AK3_BRANCH="${AK3_BRANCH:-sky}"
 
-VARIANT="${VARIANT:-perf}"                 # perf | consolidate | nethunter
+VARIANT="${VARIANT:-perf}"                       # perf | consolidate | nethunter
 DEVICE_NAME="${DEVICE_NAME:-sky}"
 BUILD_OOT_MODULES="${BUILD_OOT_MODULES:-true}"
-LTO_MODE="${LTO_MODE:-none}"               # full | thin | none
-STRIP_DEBUG="${STRIP_DEBUG:-false}"        # Disable DWARF/BTF/sanitizers for faster builds & lower RAM
-MATCH_STOCK_CONFIG="${MATCH_STOCK_CONFIG:-true}" # Match stock LineageOS 24.0 IKCONFIG defaults
+STRICT_DLKM_MODULES="${STRICT_DLKM_MODULES:-true}"
+LTO_MODE="${LTO_MODE:-none}"                     # full | thin | none (AOSPA stock uses none)
+STRIP_DEBUG="${STRIP_DEBUG:-false}"              # AOSPA stock keeps DWARF5/BTF/KASAN_HW_TAGS/UBSAN
+LOCALVERSION_STR="${LOCALVERSION_STR:--MiaKhalifa}"
 CLANG_TAG="${CLANG_TAG:-clang-r536225}"
+
+# Exact AOSPA calcite-6.6 kernel cmdline (from device_xiaomi_sky_aospa/BoardConfig.mk)
+AOSPA_VENDOR_CMDLINE="firmware_class.path=/vendor/firmware fw_devlink.sync_state=timeout rcutree.enable_rcu_lazy=1 bootconfig"
 
 JOBS="${JOBS:-$(nproc)}"
 
 log() {
-  echo -e "\n\033[1;36m[SM4450-BUILDER]\033[0m $*"
+  echo -e "\n\033[1;36m[SM4450-AOSPA]\033[0m $*"
+}
+
+die() {
+  echo -e "\n\033[1;31m[ERROR]\033[0m $*" >&2
+  exit 1
 }
 
 mkdir -p "${WORKDIR}" "${OUT_DIR}" "${DIST_DIR}" "${TOOLCHAIN_DIR}"
@@ -86,23 +96,19 @@ done < <(find "${WORKDIR}/modules" -type d -name "dt-bindings" -print0)
 
 cd "${WORKDIR}/kernel"
 
-# Prevent scripts/setlocalversion from appending '+' or dirty git suffixes
-touch .scmversion
-
-# 3. Configure kernel (GKI base + vendor/parrot_<variant>.config)
+# 3. Configure kernel (GKI base + vendor/parrot_<variant>.config — matches AOSPA Suvkernel-3.0)
 BASE_DEFCONFIG="arch/arm64/configs/gki_defconfig"
 VENDOR_FRAG="arch/arm64/configs/vendor/parrot_${VARIANT}.config"
 
-if [ ! -f "${VENDOR_FRAG}" ]; then
-  echo "Error: Vendor config fragment not found: ${VENDOR_FRAG}" >&2
-  exit 1
-fi
+[ -f "${VENDOR_FRAG}" ] || die "Vendor config fragment not found: ${VENDOR_FRAG}"
 
+# LOCALVERSION= (set & empty) stops Linux 6.6 scripts/setlocalversion from appending '+'
 MAKE_ARGS=(
   "O=${OUT_DIR}"
   "ARCH=arm64"
   "LLVM=1"
   "LLVM_IAS=1"
+  "LOCALVERSION="
   "CC=ccache clang"
   "CROSS_COMPILE=aarch64-linux-gnu-"
   "CROSS_COMPILE_COMPAT=arm-linux-gnueabi-"
@@ -114,6 +120,7 @@ if ! command -v ccache >/dev/null 2>&1; then
     "ARCH=arm64"
     "LLVM=1"
     "LLVM_IAS=1"
+    "LOCALVERSION="
     "CC=clang"
     "CROSS_COMPILE=aarch64-linux-gnu-"
     "CROSS_COMPILE_COMPAT=arm-linux-gnueabi-"
@@ -145,13 +152,12 @@ case "${LTO_MODE}" in
       --enable LTO_NONE
     ;;
   *)
-    echo "Error: Invalid LTO_MODE '${LTO_MODE}' (use full, thin, or none)" >&2
-    exit 1
+    die "Invalid LTO_MODE '${LTO_MODE}' (use full, thin, or none)"
     ;;
 esac
 
 if [ "${STRIP_DEBUG}" = "true" ]; then
-  log "Disabling DWARF debug info & sanitizers for faster ${LTO_MODE} LTO build..."
+  log "Disabling DWARF debug info & sanitizers..."
   ./scripts/config --file "${OUT_DIR}/.config" \
     --disable DEBUG_INFO \
     --disable DEBUG_INFO_DWARF5 \
@@ -163,27 +169,29 @@ if [ "${STRIP_DEBUG}" = "true" ]; then
     --disable UBSAN
 fi
 
-if [ "${MATCH_STOCK_CONFIG}" = "true" ]; then
-  log "Matching stock LineageOS 24.0 kernel config options..."
-  ./scripts/config --file "${OUT_DIR}/.config" \
-    --disable SCHED_WLT \
-    --disable SCHED_CASS \
-    --disable QCOM_DYNAMIC_RAMOOPS \
-    --disable QCOM_PMIC_ECID \
-    --disable WQ_POWER_EFFICIENT_DEFAULT \
-    --disable DEFAULT_BBR \
-    --enable DEFAULT_CUBIC \
-    --set-str DEFAULT_TCP_CONG "cubic" \
-    --disable NET_SCH_DEFAULT \
-    --disable DEFAULT_FQ_CODEL \
-    --enable MODULE_ALLOW_BTF_MISMATCH
-fi
+# Preserve AOSPA calcite-6.6 config defaults explicitly (do NOT disable WLT/CASS/BBR/FQ_CODEL/BTF/KASAN/UBSAN)
+./scripts/config --file "${OUT_DIR}/.config" \
+  --enable SCHED_WLT \
+  --enable SCHED_CASS \
+  --module QCOM_DYNAMIC_RAMOOPS \
+  --module QCOM_PMIC_ECID \
+  --enable WQ_POWER_EFFICIENT_DEFAULT \
+  --disable DEFAULT_CUBIC \
+  --enable DEFAULT_BBR \
+  --set-str DEFAULT_TCP_CONG "bbr" \
+  --enable NET_SCH_DEFAULT \
+  --enable DEFAULT_FQ_CODEL \
+  --enable MODULE_ALLOW_BTF_MISMATCH \
+  --set-str LOCALVERSION "${LOCALVERSION_STR}" \
+  --disable LOCALVERSION_AUTO
 
 make "${MAKE_ARGS[@]}" olddefconfig
 
-# Set custom kernel localversion
-./scripts/config --file "${OUT_DIR}/.config" --set-str LOCALVERSION "-MiaKhalifa"
-make "${MAKE_ARGS[@]}" olddefconfig
+KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease)"
+log "Kernel release: ${KVER}"
+case "${KVER}" in
+  *+) die "Kernel release '${KVER}' unexpectedly ends with '+'" ;;
+esac
 
 # 4. Build Kernel Image, DTBs, and In-Tree Modules
 log "Building Image, modules, and dtbs (-j${JOBS})..."
@@ -203,9 +211,7 @@ rm -rf "${MOD_STAGE}"
 mkdir -p "${MOD_STAGE}"
 make -j"${JOBS}" "${MAKE_ARGS[@]}" INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH="${MOD_STAGE}" modules_install
 
-# 6. Build Out-of-Tree QCOM / NXP / Xiaomi Modules (if enabled)
-KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease || echo '6.6.162-MiaKhalifa')"
-
+# 6. Build Out-of-Tree QCOM / NXP / Xiaomi Modules in exact dependency order
 EXTRA_SYMS=""
 build_oot_module() {
   local rel_dir="$1"
@@ -213,6 +219,9 @@ build_oot_module() {
   shift 2
   local mod_dir="${WORKDIR}/modules/${rel_dir}"
   if [ ! -d "${mod_dir}" ]; then
+    if [ "${required}" = "true" ]; then
+      die "Required OOT module directory missing: ${mod_dir}"
+    fi
     return 0
   fi
 
@@ -231,78 +240,143 @@ build_oot_module() {
     make -j"${JOBS}" "${MAKE_ARGS[@]}" \
       KERNEL_SRC="${WORKDIR}/kernel" \
       M="${mod_dir}" \
+      "${sym_args[@]}" \
+      "$@" \
       INSTALL_MOD_STRIP=1 \
       INSTALL_MOD_PATH="${MOD_STAGE}" \
-      modules_install || true
+      modules_install
     if [ -f "${mod_dir}/Module.symvers" ]; then
       EXTRA_SYMS="${EXTRA_SYMS:+${EXTRA_SYMS} }${mod_dir}/Module.symvers"
     fi
   else
     if [ "${required}" = "true" ]; then
-      echo "Error: Required OOT module '${rel_dir}' failed to build." >&2
-      exit 1
+      die "Required OOT module '${rel_dir}' failed to build."
     fi
-    log "Warning: OOT module '${rel_dir}' failed; continuing."
+    log "Warning: Optional OOT module '${rel_dir}' failed; continuing."
   fi
 }
 
 if [ "${BUILD_OOT_MODULES}" = "true" ] && [ -d "${WORKDIR}/modules" ]; then
+  MOD_ROOT="${WORKDIR}/modules"
   # Some QCOM OOT trace headers (e.g. securemsm-kernel) use ../../../../sm4450-modules/... relative to kernel/include/trace
-  ln -sfn "${WORKDIR}/modules" "$(dirname "${WORKDIR}")/sm4450-modules"
+  ln -sfn "${MOD_ROOT}" "$(dirname "${WORKDIR}")/sm4450-modules"
 
+  # 6a. Core memory / display-sync / security / IPC foundations
   build_oot_module "qcom/opensource/mm-drivers/hw_fence" false \
-    "MSM_HW_FENCE_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers/"
+    "MSM_HW_FENCE_ROOT=${MOD_ROOT}/qcom/opensource/mm-drivers/"
   build_oot_module "qcom/opensource/mm-drivers/msm_ext_display" false \
-    "MSM_EXT_DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers" \
-    "EXTRA_CFLAGS=-I${WORKDIR}/modules/qcom/opensource/mm-drivers/msm_ext_display/include"
+    "MSM_EXT_DISPLAY_ROOT=${MOD_ROOT}/qcom/opensource/mm-drivers" \
+    "EXTRA_CFLAGS=-I${MOD_ROOT}/qcom/opensource/mm-drivers/msm_ext_display/include"
   build_oot_module "qcom/opensource/mm-drivers/sync_fence" false \
-    "SYNC_FENCE_ROOT=${WORKDIR}/modules/qcom/opensource/mm-drivers/"
+    "SYNC_FENCE_ROOT=${MOD_ROOT}/qcom/opensource/mm-drivers/"
   build_oot_module "qcom/opensource/securemsm-kernel" true \
-    "SSG_MODULE_ROOT=${WORKDIR}/modules/qcom/opensource/securemsm-kernel" \
+    "SSG_MODULE_ROOT=${MOD_ROOT}/qcom/opensource/securemsm-kernel" \
     "CONFIG_DISABLE_TEST_MODULES=y"
+
+  # 6b. Data / IPA / RmNet (rmnet_mem -> dataipa -> rmnet_core/ctl -> rmnet_ext)
+  build_oot_module "qcom/opensource/datarmnet-ext/mem" "${STRICT_DLKM_MODULES}" \
+    "CONFIG_RMNET_MEM=m"
+  build_oot_module "qcom/opensource/data-kernel/drivers/smem-mailbox" false \
+    "SMEM_MAILBOX_ROOT=${MOD_ROOT}/qcom/opensource/data-kernel/drivers/smem-mailbox"
+  build_oot_module "qcom/opensource/dataipa/drivers/platform/msm" "${STRICT_DLKM_MODULES}" \
+    "KP_MODULE_ROOT=${MOD_ROOT}/qcom/opensource/dataipa/drivers/platform/msm" \
+    "KBUILD_DTC_INCLUDE=${MOD_ROOT}/qcom/opensource/dataipa/drivers/platform/msm"
+  build_oot_module "qcom/opensource/datarmnet/core" "${STRICT_DLKM_MODULES}" \
+    "RMNET_CORE_ROOT=${MOD_ROOT}/qcom/opensource/datarmnet/core" \
+    "MODNAME=rmnet_core"
+
+  RMNET_CORE_INC="RMNET_CORE_INC_DIR=${MOD_ROOT}/qcom/opensource/datarmnet/core"
+  build_oot_module "qcom/opensource/datarmnet-ext/aps" "${STRICT_DLKM_MODULES}" \
+    "CONFIG_RMNET_APS=m" "${RMNET_CORE_INC}"
+  build_oot_module "qcom/opensource/datarmnet-ext/offload" "${STRICT_DLKM_MODULES}" \
+    "CONFIG_RMNET_OFFLOAD=m" "${RMNET_CORE_INC}"
+  build_oot_module "qcom/opensource/datarmnet-ext/perf" "${STRICT_DLKM_MODULES}" \
+    "CONFIG_RMNET_PERF=m" "${RMNET_CORE_INC}"
+  build_oot_module "qcom/opensource/datarmnet-ext/perf_tether" "${STRICT_DLKM_MODULES}" \
+    "CONFIG_RMNET_PERF_TETHER=m" "${RMNET_CORE_INC}"
+  build_oot_module "qcom/opensource/datarmnet-ext/sch" "${STRICT_DLKM_MODULES}" \
+    "CONFIG_RMNET_SCH=m"
+  build_oot_module "qcom/opensource/datarmnet-ext/shs" "${STRICT_DLKM_MODULES}" \
+    "RMNET_SHS_ROOT=${MOD_ROOT}/qcom/opensource/datarmnet-ext/shs" \
+    "MODNAME=rmnet_shs" "${RMNET_CORE_INC}"
+  build_oot_module "qcom/opensource/datarmnet-ext/wlan" "${STRICT_DLKM_MODULES}" \
+    "CONFIG_RMNET_WLAN=m" "${RMNET_CORE_INC}"
+
+  # 6c. Xiaomi platform/touch/panel modules (must precede display-drivers)
   build_oot_module "xiaomi" true \
-    "EXTRA_CFLAGS=-I${WORKDIR}/modules/xiaomi/include"
+    "EXTRA_CFLAGS=-I${MOD_ROOT}/xiaomi/include"
+
+  # 6d. Multimedia / Display / GPU / Video / Camera
   build_oot_module "qcom/opensource/mmrm-driver" false \
-    "MMRM_ROOT=${WORKDIR}/modules/qcom/opensource/mmrm-driver"
-  build_oot_module "qcom/opensource/synx-kernel" false
+    "MMRM_ROOT=${MOD_ROOT}/qcom/opensource/mmrm-driver"
+  build_oot_module "qcom/opensource/synx-kernel" false \
+    "SYNX_ROOT=${MOD_ROOT}/qcom/opensource/synx-kernel"
   build_oot_module "qcom/opensource/spu-kernel" false
   build_oot_module "qcom/opensource/display-drivers" true \
-    "DISPLAY_ROOT=${WORKDIR}/modules/qcom/opensource/display-drivers" \
+    "DISPLAY_ROOT=${MOD_ROOT}/qcom/opensource/display-drivers" \
     "CONFIG_DRM_MSM=m"
-  if [ -z "$(find "${MOD_STAGE}" -name "msm_drm.ko" -print -quit)" ]; then
-    echo "Error: msm_drm.ko was not built/installed by display-drivers!" >&2
-    exit 1
-  fi
+  [ -n "$(find "${MOD_STAGE}" -name "msm_drm.ko" -print -quit)" ] || die "msm_drm.ko was not built/installed by display-drivers!"
+
   build_oot_module "qcom/opensource/graphics-kernel" false \
-    "KGSL_PATH=${WORKDIR}/modules/qcom/opensource/graphics-kernel"
+    "KGSL_PATH=${MOD_ROOT}/qcom/opensource/graphics-kernel"
   build_oot_module "qcom/opensource/video-driver" false \
-    "VIDEO_ROOT=${WORKDIR}/modules/qcom/opensource/video-driver"
+    "VIDEO_ROOT=${MOD_ROOT}/qcom/opensource/video-driver"
   build_oot_module "qcom/opensource/camera-kernel" false \
-    "CAMERA_KERNEL_ROOT=${WORKDIR}/modules/qcom/opensource/camera-kernel" \
+    "CAMERA_KERNEL_ROOT=${MOD_ROOT}/qcom/opensource/camera-kernel" \
     "KERNEL_ROOT=${WORKDIR}/kernel"
-  build_oot_module "qcom/opensource/audio-kernel" false \
-    "AUDIO_ROOT=${WORKDIR}/modules/qcom/opensource/audio-kernel"
-  build_oot_module "qcom/opensource/bt-kernel" false \
-    "EXTRA_CFLAGS=-I${WORKDIR}/modules/qcom/opensource/bt-kernel/pwr"
+
+  # 6e. WLAN platform (must precede bt-kernel and qcacld-3.0)
+  build_oot_module "qcom/opensource/wlan/platform" "${STRICT_DLKM_MODULES}" \
+    "WLAN_PLATFORM_ROOT=${MOD_ROOT}/qcom/opensource/wlan/platform" \
+    "CONFIG_CNSS_OUT_OF_TREE=y" \
+    "CONFIG_CNSS2=m" \
+    "CONFIG_CNSS2_QMI=y" \
+    "CONFIG_CNSS_QMI_SVC=m" \
+    "CONFIG_CNSS_PLAT_IPC_QMI_SVC=m" \
+    "CONFIG_CNSS_GENL=m" \
+    "CONFIG_WCNSS_MEM_PRE_ALLOC=m" \
+    "CONFIG_CNSS_UTILS=m" \
+    "CONFIG_ICNSS2=m" \
+    "CONFIG_ICNSS2_QMI=y"
+
+  # 6f. Audio (MODNAME=audio_dlkm required so Kbuild sets KERNEL_BUILD=0 and loads waipioauto.conf!)
+  build_oot_module "qcom/opensource/audio-kernel" "${STRICT_DLKM_MODULES}" \
+    "AUDIO_ROOT=${MOD_ROOT}/qcom/opensource/audio-kernel" \
+    "MODNAME=audio_dlkm" \
+    "BOARD_PLATFORM=parrot" \
+    "CONFIG_SND_SOC_WAIPIO=m"
+
+  # 6g. BT / FM (depends on audio-kernel + wlan/platform)
+  build_oot_module "qcom/opensource/bt-kernel" "${STRICT_DLKM_MODULES}" \
+    "BT_ROOT=${MOD_ROOT}/qcom/opensource/bt-kernel"
+
+  # 6h. WLAN driver (qcacld-3.0 adrastea — depends on dataipa + wlan/platform)
+  build_oot_module "qcom/opensource/wlan/qcacld-3.0" "${STRICT_DLKM_MODULES}" \
+    "WLAN_ROOT=${MOD_ROOT}/qcom/opensource/wlan/qcacld-3.0" \
+    "WLAN_PROFILE=adrastea" \
+    "DYNAMIC_SINGLE_CHIP=adrastea" \
+    "MODNAME=qca_cld3_adrastea" \
+    "DEVNAME=adrastea" \
+    "CONFIG_QCA_WIFI_ISOC=0" \
+    "CONFIG_QCA_WIFI_2_0=1" \
+    "CONFIG_QCA_CLD_WLAN=m"
+
+  # 6i. DSP & NFC
   build_oot_module "qcom/opensource/dsp-kernel" false \
-    "DSP_ROOT=${WORKDIR}/modules/qcom/opensource/dsp-kernel"
-  build_oot_module "qcom/opensource/dataipa" false \
-    "M=../modules/qcom/opensource/dataipa"
+    "DSP_ROOT=${MOD_ROOT}/qcom/opensource/dsp-kernel"
   build_oot_module "nxp/opensource/driver" false \
-    "NFC_ROOT=${WORKDIR}/modules/nxp/opensource/driver"
+    "NFC_ROOT=${MOD_ROOT}/nxp/opensource/driver"
 fi
 
-# 7. Package Artifacts + AnyKernel3 Zip
+# 7. Package Artifacts
+rm -rf "${DIST_DIR}"
+mkdir -p "${DIST_DIR}/dtbs"
+
 IMAGE_PATH="${OUT_DIR}/arch/arm64/boot/Image"
-if [ ! -f "${IMAGE_PATH}" ]; then
-  echo "Error: Kernel Image not found at ${IMAGE_PATH}" >&2
-  exit 1
-fi
-
+[ -f "${IMAGE_PATH}" ] || die "Kernel Image not found at ${IMAGE_PATH}"
 cp "${IMAGE_PATH}" "${DIST_DIR}/Image"
 
-# Collect device-specific top-level DTBs & DTBOs (e.g. ravelin-sky-*.dtb / ravelin-sky-*.dtbo)
-mkdir -p "${DIST_DIR}/dtbs"
+# Collect device-specific top-level DTBs & DTBOs
 find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
   find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
@@ -311,15 +385,13 @@ if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
   find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 fi
 
-# Create combined dtb
 if ls "${DIST_DIR}/dtbs/"*.dtb >/dev/null 2>&1; then
   cat "${DIST_DIR}/dtbs/"*.dtb > "${DIST_DIR}/dtb"
 fi
 
-# Package modules tarball
 tar -C "${MOD_STAGE}" -czf "${DIST_DIR}/modules.tar.gz" .
 
-# 8. Build separate fastboot images: dtbo.img, vendor_dlkm.img, vendor_boot.img
+# 8. Build AOSP tools & partition images
 TOOLS_DIR="${WORKDIR}/mkboot_tools"
 mkdir -p "${TOOLS_DIR}"
 
@@ -350,7 +422,6 @@ else
 fi
 
 # Helper: generate flat modules.dep, modules.alias, modules.softdep for a directory of *.ko files
-# Optional 2nd arg: path prefix for modules.dep entries (e.g. "/lib/modules/" or "/vendor_dlkm/lib/modules/")
 generate_flat_mod_deps() {
   local target_dir="$1"
   local mod_prefix="${2:-}"
@@ -393,90 +464,153 @@ PYEOF
   rm -rf "${tmp_depmod}"
 }
 
-# 8b. vendor_dlkm.img (EROFS filesystem image with flat /lib/modules/*.ko)
+# Helper: build a tight, verified ext4 partition image matching AOSPA BoardConfig.mk
+build_ext4_image() {
+  local stage_dir="$1"
+  local label="$2"
+  local out_img="$3"
+  local raw_mb
+  raw_mb=$(du -sk "${stage_dir}" | awk '{print int($1 / 1024) + 16}')
+  [ "${raw_mb}" -lt 16 ] && raw_mb=16
+  rm -f "${out_img}"
+  truncate -s "${raw_mb}M" "${out_img}"
+  mkfs.ext4 -q -F -L "${label}" -b 4096 -d "${stage_dir}" "${out_img}"
+  if command -v resize2fs >/dev/null 2>&1; then
+    e2fsck -fy "${out_img}" >/dev/null 2>&1 || true
+    resize2fs -M "${out_img}" >/dev/null 2>&1 || true
+  fi
+  e2fsck -fn "${out_img}" >/dev/null || die "ext4 verification failed for ${out_img}"
+}
+
+# Helper: copy ordered module list (with .ko suffix) and verify completeness
+stage_modules_load() {
+  local list_file="$1"
+  local out_file="$2"
+  local mod_dir="$3"
+  local label="$4"
+  local strict="${5:-true}"
+
+  python3 - "${list_file}" "${out_file}" "${mod_dir}" "${label}" "${strict}" <<'PYEOF'
+import os, sys
+list_file, out_file, mod_dir, label, strict = sys.argv[1:6]
+present = {f for f in os.listdir(mod_dir) if f.endswith(".ko")}
+entries, missing = [], []
+with open(list_file) as f:
+    for line in f:
+        name = line.strip()
+        if not name or name.startswith("#"):
+            continue
+        ko = name if name.endswith(".ko") else name + ".ko"
+        if ko in present:
+            entries.append(ko)
+        else:
+            missing.append(ko)
+with open(out_file, "w") as out:
+    for e in entries:
+        out.write(e + "\n")
+print(f"[CHECK] {label}: {len(entries)}/{len(entries) + len(missing)} modules present")
+if missing:
+    print(f"[MISSING] {label} ({len(missing)}): {', '.join(missing)}", file=sys.stderr)
+    if strict == "true":
+        sys.exit(1)
+PYEOF
+}
+
+MOD_SRC_DIR="$(find "${MOD_STAGE}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+[ -n "${MOD_SRC_DIR}" ] || die "No staged modules directory found in ${MOD_STAGE}/lib/modules"
+
+# Flatten all built .ko files once + compute global modules.dep
+ALL_MODS="${WORKDIR}/all_mods_flat"
+rm -rf "${ALL_MODS}"
+mkdir -p "${ALL_MODS}"
+find "${MOD_SRC_DIR}" -type f -name "*.ko" -exec cp -f {} "${ALL_MODS}/" \;
+generate_flat_mod_deps "${ALL_MODS}"
+log "Total built .ko modules: $(find "${ALL_MODS}" -maxdepth 1 -name '*.ko' | wc -l)"
+
+# 8b. system_dlkm.img (ext4 — exact 77 AOSPA GKI modules)
+log "Building system_dlkm.img (ext4)..."
+SDLKM_STAGE="${WORKDIR}/system_dlkm_stage"
+rm -rf "${SDLKM_STAGE}"
+mkdir -p "${SDLKM_STAGE}/lib/modules"
+while IFS= read -r ko; do
+  [ -z "${ko}" ] && continue
+  [[ "${ko}" == \#* ]] && continue
+  ko="${ko%.ko}.ko"
+  if [ -f "${ALL_MODS}/${ko}" ]; then
+    cp -f "${ALL_MODS}/${ko}" "${SDLKM_STAGE}/lib/modules/"
+  fi
+done < "${BUILDER_DIR}/config/system_dlkm_modules.load"
+stage_modules_load \
+  "${BUILDER_DIR}/config/system_dlkm_modules.load" \
+  "${SDLKM_STAGE}/lib/modules/modules.load" \
+  "${SDLKM_STAGE}/lib/modules" \
+  "system_dlkm/modules.load" \
+  "true"
+generate_flat_mod_deps "${SDLKM_STAGE}/lib/modules" "/system_dlkm/lib/modules/"
+build_ext4_image "${SDLKM_STAGE}" "system_dlkm" "${DIST_DIR}/system_dlkm.img"
+
+# 8c. vendor_dlkm.img (ext4 — all non-system_dlkm modules + ordered 238-entry AOSPA modules.load)
+log "Building vendor_dlkm.img (ext4)..."
 DLKM_STAGE="${WORKDIR}/vendor_dlkm_stage"
 rm -rf "${DLKM_STAGE}"
 mkdir -p "${DLKM_STAGE}/lib/modules"
+EXCLUDE_SYS="${WORKDIR}/exclude_system_dlkm.txt"
+sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/\.ko$//' -e 's/$/.ko/' \
+  "${BUILDER_DIR}/config/system_dlkm_modules.load" > "${EXCLUDE_SYS}"
 
-MOD_SRC_DIR="$(find "${MOD_STAGE}/lib/modules" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
-if [ -n "${MOD_SRC_DIR}" ]; then
-  log "Building vendor_dlkm.img..."
-  find "${MOD_SRC_DIR}" -type f -name "*.ko" -exec cp -f {} "${DLKM_STAGE}/lib/modules/" \;
-  generate_flat_mod_deps "${DLKM_STAGE}/lib/modules" "/vendor_dlkm/lib/modules/"
-  [ -f "${BUILDER_DIR}/config/modules.blocklist" ] && cp -f "${BUILDER_DIR}/config/modules.blocklist" "${DLKM_STAGE}/lib/modules/"
-
-  # Build modules.load excluding first-stage vendor_boot & system_dlkm modules
-  EXCLUDE_MODS="${WORKDIR}/exclude_dlkm_modules.txt"
-  : > "${EXCLUDE_MODS}"
-  for list_file in "${BUILDER_DIR}/config/vendor_boot_modules.load" "${WORKDIR}/kernel/modules.list.msm.parrot" "${WORKDIR}/kernel/android/gki_system_dlkm_modules"; do
-    if [ -f "${list_file}" ]; then
-      sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's|.*/||' -e 's/$/.ko/' -e 's/\.ko\.ko$/.ko/' "${list_file}" >> "${EXCLUDE_MODS}"
+(
+  cd "${ALL_MODS}"
+  for f in *.ko; do
+    if ! grep -Fxq "${f}" "${EXCLUDE_SYS}"; then
+      cp -f "${f}" "${DLKM_STAGE}/lib/modules/"
     fi
   done
-  (
-    cd "${DLKM_STAGE}/lib/modules"
-    if [ -s "${EXCLUDE_MODS}" ]; then
-      find . -maxdepth 1 -type f -name "*.ko" -printf "%f\n" | sort | grep -Fxv -f "${EXCLUDE_MODS}" > modules.load || true
-    else
-      find . -maxdepth 1 -type f -name "*.ko" -printf "%f\n" | sort > modules.load
-    fi
-  )
+)
+stage_modules_load \
+  "${BUILDER_DIR}/config/vendor_dlkm_modules.load" \
+  "${DLKM_STAGE}/lib/modules/modules.load" \
+  "${DLKM_STAGE}/lib/modules" \
+  "vendor_dlkm/modules.load" \
+  "${STRICT_DLKM_MODULES}"
+cp -f "${BUILDER_DIR}/config/modules.blocklist" "${DLKM_STAGE}/lib/modules/modules.blocklist"
+cp -f "${BUILDER_DIR}/config/system_dlkm.modules.blocklist" "${DLKM_STAGE}/lib/modules/system_dlkm.modules.blocklist"
+generate_flat_mod_deps "${DLKM_STAGE}/lib/modules" "/vendor_dlkm/lib/modules/"
+build_ext4_image "${DLKM_STAGE}" "vendor_dlkm" "${DIST_DIR}/vendor_dlkm.img"
 
-  if command -v mkfs.erofs >/dev/null 2>&1; then
-    log "Building vendor_dlkm.img (EROFS)..."
-    mkfs.erofs -zlz4hc "${DIST_DIR}/vendor_dlkm.img" "${DLKM_STAGE}"
-  else
-    log "Building vendor_dlkm.img (ext4)..."
-    DLKM_SIZE_MB=$(du -sm "${DLKM_STAGE}" | awk '{print $1 + 32}')
-    truncate -s "${DLKM_SIZE_MB}M" "${DIST_DIR}/vendor_dlkm.img"
-    mkfs.ext4 -q -F -L vendor_dlkm -b 4096 -d "${DLKM_STAGE}" "${DIST_DIR}/vendor_dlkm.img"
-  fi
-else
-  log "Warning: No staged modules found; skipping vendor_dlkm.img"
-fi
+# 8d. vendor_boot.img (header v4, page size 4096, AOSPA cmdline + modules.load WITH .ko suffix)
+VRAM_STAGE="${WORKDIR}/vendor_ramdisk_stage"
+rm -rf "${VRAM_STAGE}"
+mkdir -p "${VRAM_STAGE}/lib/modules"
 
-# 8c. vendor_boot.img (header v4, page size 4096, dtb + first-stage vendor ramdisk)
-if [ -f "${DIST_DIR}/dtb" ]; then
-  log "Building vendor_boot.img (header v4)..."
-  VRAM_STAGE="${WORKDIR}/vendor_ramdisk_stage"
-  rm -rf "${VRAM_STAGE}"
-  mkdir -p "${VRAM_STAGE}/lib/modules"
+SEED_MODS="${WORKDIR}/vram_seed_modules.txt"
+: > "${SEED_MODS}"
+for list_file in \
+  "${BUILDER_DIR}/config/vendor_boot_modules.load" \
+  "${BUILDER_DIR}/config/vendor_boot_modules.load.recovery"; do
+  sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/\.ko$//' -e 's/$/.ko/' "${list_file}" >> "${SEED_MODS}"
+done
 
-  # Copy first-stage + recovery modules matching stock LineageOS 24.0 vendor_boot architecture
-  if [ -n "${MOD_SRC_DIR}" ]; then
-    SEED_MODS="${WORKDIR}/vram_seed_modules.txt"
-    : > "${SEED_MODS}"
-    for list_file in \
-      "${BUILDER_DIR}/config/vendor_boot_modules.load" \
-      "${BUILDER_DIR}/config/vendor_boot_modules.load.recovery" \
-      "${WORKDIR}/kernel/modules.list.msm.parrot"; do
-      if [ -f "${list_file}" ]; then
-        sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's|.*/||' -e 's/$/.ko/' -e 's/\.ko\.ko$/.ko/' "${list_file}" >> "${SEED_MODS}"
-      fi
-    done
+for extra_mod in \
+  hardware_info.ko \
+  hdcp_qseecom_dlkm.ko \
+  ktd3136_bl.ko \
+  ocp2131_bias.ko \
+  xiaomi_panel_notifier.ko \
+  xiaomi_touch_notifier.ko \
+  xiaomi_headset_touch_notifier.ko \
+  xiaomi_usb_touch_notifier.ko \
+  fts_8720.ko \
+  nvt_36672c.ko \
+  xiaomi_touch.ko \
+  msm_drm.ko; do
+  echo "${extra_mod}" >> "${SEED_MODS}"
+done
 
-    for extra_mod in \
-      hdcp_qseecom_dlkm.ko \
-      ktd3136_bl.ko \
-      ocp2131_bias.ko \
-      xiaomi_panel_notifier.ko \
-      xiaomi_touch_notifier.ko \
-      xiaomi_headset_touch_notifier.ko \
-      xiaomi_usb_touch_notifier.ko \
-      fts_8720.ko \
-      nvt_36672c.ko \
-      xiaomi_touch.ko \
-      msm_drm.ko; do
-      echo "${extra_mod}" >> "${SEED_MODS}"
-    done
-
-    # Expand transitive dependencies from DLKM_STAGE/lib/modules/modules.dep & copy all .ko files
-    python3 - "${SEED_MODS}" "${DLKM_STAGE}/lib/modules" "${VRAM_STAGE}/lib/modules" \
-      "${BUILDER_DIR}/config/vendor_boot_modules.load" \
-      "${BUILDER_DIR}/config/vendor_boot_modules.load.recovery" <<'PYEOF'
+# Expand transitive deps from ALL_MODS (includes zram.ko + zsmalloc.ko!)
+python3 - "${SEED_MODS}" "${ALL_MODS}" "${VRAM_STAGE}/lib/modules" <<'PYEOF'
 import os, shutil, sys
-seed_file, dlkm_dir, vram_dir, stock_load_file, stock_rec_file = sys.argv[1:6]
-dep_file = os.path.join(dlkm_dir, "modules.dep")
+seed_file, all_dir, vram_dir = sys.argv[1:4]
+dep_file = os.path.join(all_dir, "modules.dep")
 deps = {}
 if os.path.exists(dep_file):
     with open(dep_file) as f:
@@ -494,7 +628,7 @@ def copy_with_deps(m):
     copied.add(m)
     for d in deps.get(m, []):
         copy_with_deps(d)
-    src = os.path.join(dlkm_dir, m)
+    src = os.path.join(all_dir, m)
     if os.path.exists(src):
         shutil.copy2(src, os.path.join(vram_dir, m))
 
@@ -504,55 +638,36 @@ with open(seed_file) as f:
         if m:
             copy_with_deps(m)
 
-present = {f for f in os.listdir(vram_dir) if f.endswith(".ko")}
-
-# Write modules.load WITHOUT .ko suffix (exact match to LineageOS 24.0 vendor_boot)
-if os.path.exists(stock_load_file):
-    load_entries = []
-    with open(stock_load_file) as f:
-        for line in f:
-            name = line.strip()
-            if not name or name.startswith("#"):
-                continue
-            base = name[:-3] if name.endswith(".ko") else name
-            if (base + ".ko") in present:
-                load_entries.append(base)
-    with open(os.path.join(vram_dir, "modules.load"), "w") as out:
-        for entry in load_entries:
-            out.write(entry + "\n")
-
-# Write modules.load.recovery WITH .ko suffix (exact match to LineageOS 24.0 vendor_boot)
-if os.path.exists(stock_rec_file):
-    rec_entries = []
-    with open(stock_rec_file) as f:
-        for line in f:
-            name = line.strip()
-            if not name or name.startswith("#"):
-                continue
-            ko = name if name.endswith(".ko") else (name + ".ko")
-            if ko in present:
-                rec_entries.append(ko)
-    with open(os.path.join(vram_dir, "modules.load.recovery"), "w") as out:
-        for entry in rec_entries:
-            out.write(entry + "\n")
-print(f"Staged {len(present)} .ko files in vendor_boot/lib/modules")
+print(f"[CHECK] vendor_ramdisk staged {len([x for x in os.listdir(vram_dir) if x.endswith('.ko')])} .ko files")
 PYEOF
 
-    generate_flat_mod_deps "${VRAM_STAGE}/lib/modules" "/lib/modules/"
-    [ -f "${BUILDER_DIR}/config/modules.blocklist" ] && cp -f "${BUILDER_DIR}/config/modules.blocklist" "${VRAM_STAGE}/lib/modules/"
-  fi
+stage_modules_load \
+  "${BUILDER_DIR}/config/vendor_boot_modules.load" \
+  "${VRAM_STAGE}/lib/modules/modules.load" \
+  "${VRAM_STAGE}/lib/modules" \
+  "vendor_ramdisk/modules.load" \
+  "true"
+stage_modules_load \
+  "${BUILDER_DIR}/config/vendor_boot_modules.load.recovery" \
+  "${VRAM_STAGE}/lib/modules/modules.load.recovery" \
+  "${VRAM_STAGE}/lib/modules" \
+  "vendor_ramdisk/modules.load.recovery" \
+  "true"
+cp -f "${BUILDER_DIR}/config/modules.blocklist" "${VRAM_STAGE}/lib/modules/modules.blocklist"
+generate_flat_mod_deps "${VRAM_STAGE}/lib/modules" "/lib/modules/"
 
+if [ -f "${DIST_DIR}/dtb" ]; then
+  log "Building vendor_boot.img (header v4)..."
   (cd "${VRAM_STAGE}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
 
   cat > "${WORKDIR}/vendor_bootconfig.txt" <<'EOF'
 androidboot.hardware=qcom
-androidboot.memcg=1
-androidboot.usbcontroller=a600000.dwc3
 androidboot.load_modules_parallel=true
+androidboot.memcg=1
 androidboot.serialconsole=0
+androidboot.usbcontroller=a600000.dwc3
 EOF
 
-  # If STOCK_VENDOR_BOOT_IMG (or STOCK_VENDOR_BOOT_URL) is provided, inject our modules into it cleanly via AOSP mkbootimg
   if [ -n "${STOCK_VENDOR_BOOT_URL:-}" ] && [ -z "${STOCK_VENDOR_BOOT_IMG:-}" ]; then
     STOCK_VENDOR_BOOT_IMG="${WORKDIR}/stock_vendor_boot.img"
     curl -fsSL "${STOCK_VENDOR_BOOT_URL}" -o "${STOCK_VENDOR_BOOT_IMG}"
@@ -583,7 +698,7 @@ EOF
         --tags_offset 0x00000100 \
         --dtb_offset 0x01f00000 \
         --dtb "${SVBOOT_UNPACK}/dtb" \
-        --vendor_cmdline " bootconfig" \
+        --vendor_cmdline "${AOSPA_VENDOR_CMDLINE}" \
         --vendor_bootconfig "${SVBOOT_UNPACK}/bootconfig" \
         --ramdisk_type platform \
         --ramdisk_name "" \
@@ -600,7 +715,7 @@ EOF
       --tags_offset 0x00000100 \
       --dtb_offset 0x01f00000 \
       --dtb "${DIST_DIR}/dtb" \
-      --vendor_cmdline " bootconfig" \
+      --vendor_cmdline "${AOSPA_VENDOR_CMDLINE}" \
       --vendor_bootconfig "${WORKDIR}/vendor_bootconfig.txt" \
       --ramdisk_type platform \
       --ramdisk_name "" \
@@ -611,7 +726,7 @@ else
   log "Warning: dist/dtb not found; skipping vendor_boot.img"
 fi
 
-# 8d. boot.img (GKI boot image, header v4)
+# 8e. boot.img (GKI boot image, header v4)
 log "Building boot.img (header v4)..."
 OS_PATCH_LEVEL="$(date -u +%Y-%m)"
 if [ -n "${STOCK_BOOT_URL:-}" ] && [ -z "${STOCK_BOOT_IMG:-}" ]; then
@@ -643,7 +758,7 @@ else
     --output "${DIST_DIR}/boot.img"
 fi
 
-# 9. Build AnyKernel3 flashable zip (Image + vendor_dlkm.img + vendor_ramdisk modules; preserve ROM dtb/dtbo)
+# 9. Build AnyKernel3 flashable zip (Image + system_dlkm.img + vendor_dlkm.img + vendor_ramdisk_modules; preserves ROM dtb/dtbo)
 log "Packaging AnyKernel3 flashable zip..."
 AK3_WORK="${WORKDIR}/ak3_pkg"
 rm -rf "${AK3_WORK}"
@@ -651,17 +766,15 @@ cp -r "${WORKDIR}/AnyKernel3" "${AK3_WORK}"
 rm -rf "${AK3_WORK}/.git"
 cp "${BUILDER_DIR}/anykernel.sh" "${AK3_WORK}/anykernel.sh"
 cp "${IMAGE_PATH}" "${AK3_WORK}/Image"
-[ -f "${DIST_DIR}/vendor_dlkm.img" ] && cp "${DIST_DIR}/vendor_dlkm.img" "${AK3_WORK}/vendor_dlkm.img"
-if [ -d "${WORKDIR}/vendor_ramdisk_stage/lib/modules" ] && [ -n "$(ls -A "${WORKDIR}/vendor_ramdisk_stage/lib/modules" 2>/dev/null)" ]; then
-  mkdir -p "${AK3_WORK}/vendor_ramdisk_modules"
-  cp -a "${WORKDIR}/vendor_ramdisk_stage/lib/modules/"* "${AK3_WORK}/vendor_ramdisk_modules/"
-fi
+cp "${DIST_DIR}/system_dlkm.img" "${AK3_WORK}/system_dlkm.img"
+cp "${DIST_DIR}/vendor_dlkm.img" "${AK3_WORK}/vendor_dlkm.img"
+mkdir -p "${AK3_WORK}/vendor_ramdisk_modules"
+cp -a "${VRAM_STAGE}/lib/modules/"* "${AK3_WORK}/vendor_ramdisk_modules/"
 
 TIMESTAMP="$(date -u +%Y%m%d-%H%M)"
-KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease || echo '6.6.162-MiaKhalifa')"
-ZIP_NAME="MiaKhalifa-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
+ZIP_NAME="MiaKhalifa-AOSPA-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
 
 (cd "${AK3_WORK}" && zip -r9 "${DIST_DIR}/${ZIP_NAME}" . -x '*.git*')
 
-log "Build complete!"
+log "Build complete! (${KVER})"
 ls -lh "${DIST_DIR}"

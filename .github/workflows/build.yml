@@ -1,4 +1,4 @@
-name: Build SM4450 Kernel
+name: Build SM4450 Kernel (AOSPA)
 
 on:
   workflow_dispatch:
@@ -23,31 +23,41 @@ on:
         default: 'sky'
         type: string
       build_oot_modules:
-        description: 'Build out-of-tree Xiaomi modules'
+        description: 'Build out-of-tree Xiaomi/QCOM modules'
+        required: true
+        default: true
+        type: boolean
+      strict_dlkm_modules:
+        description: 'Fail build if any AOSPA vendor_dlkm modules.load module is missing'
         required: true
         default: true
         type: boolean
       lto_mode:
-        description: 'Clang LTO mode'
+        description: 'Clang LTO mode (AOSPA stock uses none)'
         required: true
         default: 'none'
         type: choice
         options:
-          - full
-          - thin
           - none
+          - thin
+          - full
+      localversion:
+        description: 'Kernel LOCALVERSION suffix'
+        required: false
+        default: '-MiaKhalifa'
+        type: string
       stock_boot_url:
-        description: 'Optional URL to stock ROM boot.img (preserves ramdisk via AOSP mkbootimg)'
+        description: 'Optional URL to stock AOSPA boot.img (preserves ramdisk via AOSP mkbootimg)'
         required: false
         default: ''
         type: string
       stock_vendor_boot_url:
-        description: 'Optional URL to stock ROM vendor_boot.img (injects modules cleanly via AOSP mkbootimg)'
+        description: 'Optional URL to stock AOSPA vendor_boot.img (injects modules cleanly via AOSP mkbootimg)'
         required: false
         default: ''
         type: string
       release:
-        description: 'Publish GitHub Release with flashable zip'
+        description: 'Publish GitHub Release with flashable zip & images'
         required: true
         default: true
         type: boolean
@@ -70,7 +80,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl device-tree-compiler dwarves e2fsprogs erofs-utils \
+            bc bison build-essential ccache cpio curl device-tree-compiler dwarves e2fsprogs \
             flex git kmod libelf-dev libssl-dev lld llvm lz4 python3 unzip xz-utils zip zstd
 
       - name: Cache AOSP Clang toolchain
@@ -83,12 +93,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: sm4450-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
+          key: sm4450-aospa-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
           restore-keys: |
-            sm4450-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-
-            sm4450-ccache-${{ inputs.variant }}-
+            sm4450-aospa-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-
+            sm4450-aospa-ccache-${{ inputs.variant }}-
 
-      - name: Build SM4450 Kernel
+      - name: Build SM4450 Kernel (AOSPA)
         env:
           KERNEL_BRANCH: ${{ inputs.branch }}
           DTS_BRANCH: ${{ inputs.branch }}
@@ -96,11 +106,12 @@ jobs:
           VARIANT: ${{ inputs.variant }}
           DEVICE_NAME: ${{ inputs.device_name }}
           BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
+          STRICT_DLKM_MODULES: ${{ inputs.strict_dlkm_modules }}
           LTO_MODE: ${{ inputs.lto_mode }}
+          LOCALVERSION_STR: ${{ inputs.localversion }}
           STOCK_BOOT_URL: ${{ inputs.stock_boot_url }}
           STOCK_VENDOR_BOOT_URL: ${{ inputs.stock_vendor_boot_url }}
           STRIP_DEBUG: 'false'
-          MATCH_STOCK_CONFIG: 'true'
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           CCACHE_MAXSIZE: 2G
           CCACHE_COMPRESS: 1
@@ -111,7 +122,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sm4450-${{ inputs.device_name }}-${{ inputs.variant }}
+          name: sm4450-aospa-${{ inputs.device_name }}-${{ inputs.variant }}
           path: dist/*
           retention-days: 14
 
@@ -119,18 +130,21 @@ jobs:
         if: ${{ inputs.release }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ inputs.device_name }}-${{ inputs.variant }}-${{ github.run_number }}
-          name: "SM4450 (${{ inputs.device_name }} / ${{ inputs.variant }}) #${{ github.run_number }}"
+          tag_name: build-aospa-${{ inputs.device_name }}-${{ inputs.variant }}-${{ github.run_number }}
+          name: "SM4450 AOSPA (${{ inputs.device_name }} / ${{ inputs.variant }}) #${{ github.run_number }}"
           body: |
-            Automated SM4450 kernel build from:
+            Automated **AOSPA calcite-6.6** SM4450 kernel build from:
             - `AltafYafai/android_kernel_xiaomi_sm4450` (`${{ inputs.branch }}`)
             - `AltafYafai/android_kernel_xiaomi_sm4450-devicetrees` (`${{ inputs.branch }}`)
             - `AltafYafai/android_kernel_xiaomi_sm4450-modules` (`${{ inputs.branch }}`)
+
+            Reference: `suvojeet-sengupta/device_xiaomi_sky-kernel` (`calcite-6.6`) + `device_xiaomi_sky_aospa` (`calcite-6.6`).
           files: |
             dist/*.zip
             dist/Image
             dist/boot.img
             dist/vendor_boot.img
             dist/vendor_dlkm.img
+            dist/system_dlkm.img
             dist/dtbo.img
             dist/modules.tar.gz
