@@ -97,6 +97,20 @@ done < <(find "${WORKDIR}/modules" -type d -name "dt-bindings" -print0)
 
 cd "${WORKDIR}/kernel"
 
+# Workaround for LLVM 22 + Full LTO + kCFI dropping __kcfi_typeid_idmap_cpu_replace_ttbr1
+# (mmu_context.h only references it via __pa_symbol inline asm in a static inline function)
+if [ "${LTO_MODE}" = "full" ] && ! grep -q "__kcfi_ref_idmap_cpu_replace_ttbr1" arch/arm64/mm/mmu.c; then
+  log "Applying Full LTO + kCFI workaround for idmap_cpu_replace_ttbr1 in arch/arm64/mm/mmu.c..."
+  cat >> arch/arm64/mm/mmu.c <<'CEOF'
+
+#if defined(CONFIG_CFI_CLANG) && defined(CONFIG_LTO_CLANG_FULL)
+extern void idmap_cpu_replace_ttbr1(phys_addr_t);
+extern void (*const __kcfi_ref_idmap_cpu_replace_ttbr1)(phys_addr_t);
+void (*const __used __kcfi_ref_idmap_cpu_replace_ttbr1)(phys_addr_t) = idmap_cpu_replace_ttbr1;
+#endif
+CEOF
+fi
+
 # 3. Configure kernel (GKI base + vendor/parrot_<variant>.config — matches AOSPA Suvkernel-3.0)
 BASE_DEFCONFIG="arch/arm64/configs/gki_defconfig"
 VENDOR_FRAG="arch/arm64/configs/vendor/parrot_${VARIANT}.config"
