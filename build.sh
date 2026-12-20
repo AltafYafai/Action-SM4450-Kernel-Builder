@@ -471,22 +471,57 @@ PYEOF
   rm -rf "${tmp_depmod}"
 }
 
-# Helper: build a tight, verified ext4 partition image matching AOSPA BoardConfig.mk
+# Helper: build a tight, verified ext4 partition image with Android 0:0 ownership & SELinux xattrs
 build_ext4_image() {
   local stage_dir="$1"
   local label="$2"
   local out_img="$3"
+  local selinux_ctx="$4"
   local raw_mb
   raw_mb=$(du -sk "${stage_dir}" | awk '{print int($1 / 1024) + 16}')
   [ "${raw_mb}" -lt 16 ] && raw_mb=16
   rm -f "${out_img}"
   truncate -s "${raw_mb}M" "${out_img}"
   mkfs.ext4 -q -F -L "${label}" -b 4096 -d "${stage_dir}" "${out_img}"
+
+  # Set root:root ownership & null-terminated security.selinux xattr on every inode
+  python3 - "${out_img}" "${stage_dir}" "${selinux_ctx}" <<'PYEOF'
+import os, subprocess, sys
+img, stage, ctx = sys.argv[1:4]
+cmds = [
+    "set_inode_field / uid 0",
+    "set_inode_field / gid 0",
+    f"ea_set / security.selinux {ctx}\\000",
+    "set_inode_field /lost+found uid 0",
+    "set_inode_field /lost+found gid 0",
+    f"ea_set /lost+found security.selinux {ctx}\\000",
+]
+for root, dirs, files in os.walk(stage):
+    for name in sorted(dirs + files):
+        rel = "/" + os.path.relpath(os.path.join(root, name), stage)
+        cmds.append(f'set_inode_field "{rel}" uid 0')
+        cmds.append(f'set_inode_field "{rel}" gid 0')
+        cmds.append(f'ea_set "{rel}" security.selinux {ctx}\\000')
+cmd_file = img + ".debugfs"
+with open(cmd_file, "w") as f:
+    f.write("\n".join(cmds) + "\n")
+subprocess.check_call(["debugfs", "-w", "-f", cmd_file, img], stdout=subprocess.DEVNULL)
+os.remove(cmd_file)
+PYEOF
+
   if command -v resize2fs >/dev/null 2>&1; then
     e2fsck -fy "${out_img}" >/dev/null 2>&1 || true
     resize2fs -M "${out_img}" >/dev/null 2>&1 || true
   fi
   e2fsck -fn "${out_img}" >/dev/null || die "ext4 verification failed for ${out_img}"
+
+  # Verify SELinux label and root ownership landed properly
+  local got_ctx got_uid
+  got_ctx="$(debugfs -R "ea_get /lib/modules/modules.load security.selinux" "${out_img}" 2>/dev/null || true)"
+  echo "${got_ctx}" | grep -q "${selinux_ctx}" || die "SELinux label '${selinux_ctx}' missing in ${out_img} (got: ${got_ctx})"
+  got_uid="$(debugfs -R "stat /lib/modules/modules.load" "${out_img}" 2>/dev/null | grep -E 'User:\s+0\s+Group:\s+0' || true)"
+  [ -n "${got_uid}" ] || die "Expected uid/gid 0:0 on /lib/modules/modules.load in ${out_img}"
+  log "Verified ${label}.img: ext4 OK, uid/gid=0:0, security.selinux=${selinux_ctx}"
 }
 
 # Helper: copy ordered module list (with .ko suffix) and verify completeness
@@ -554,7 +589,7 @@ stage_modules_load \
   "system_dlkm/modules.load" \
   "true"
 generate_flat_mod_deps "${SDLKM_STAGE}/lib/modules" "/system_dlkm/lib/modules/"
-build_ext4_image "${SDLKM_STAGE}" "system_dlkm" "${DIST_DIR}/system_dlkm.img"
+build_ext4_image "${SDLKM_STAGE}" "system_dlkm" "${DIST_DIR}/system_dlkm.img" "u:object_r:system_dlkm_file:s0"
 
 # 8c. vendor_dlkm.img (ext4 — all non-system_dlkm modules + ordered 238-entry AOSPA modules.load)
 log "Building vendor_dlkm.img (ext4)..."
@@ -582,7 +617,7 @@ stage_modules_load \
 cp -f "${BUILDER_DIR}/config/modules.blocklist" "${DLKM_STAGE}/lib/modules/modules.blocklist"
 cp -f "${BUILDER_DIR}/config/system_dlkm.modules.blocklist" "${DLKM_STAGE}/lib/modules/system_dlkm.modules.blocklist"
 generate_flat_mod_deps "${DLKM_STAGE}/lib/modules" "/vendor_dlkm/lib/modules/"
-build_ext4_image "${DLKM_STAGE}" "vendor_dlkm" "${DIST_DIR}/vendor_dlkm.img"
+build_ext4_image "${DLKM_STAGE}" "vendor_dlkm" "${DIST_DIR}/vendor_dlkm.img" "u:object_r:vendor_file:s0"
 
 # 8d. vendor_boot.img (header v4, page size 4096, AOSPA cmdline + modules.load WITH .ko suffix)
 VRAM_STAGE="${WORKDIR}/vendor_ramdisk_stage"
@@ -665,7 +700,7 @@ generate_flat_mod_deps "${VRAM_STAGE}/lib/modules" "/lib/modules/"
 
 if [ -f "${DIST_DIR}/dtb" ]; then
   log "Building vendor_boot.img (header v4)..."
-  (cd "${VRAM_STAGE}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
+  (cd "${VRAM_STAGE}" && find . | cpio -o -H newc -R 0:0 --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/vendor_ramdisk.cpio.lz4")
 
   cat > "${WORKDIR}/vendor_bootconfig.txt" <<'EOF'
 androidboot.hardware=qcom
@@ -694,7 +729,7 @@ EOF
       rm -rf "${SVBOOT_ROOT}/lib/modules"
       mkdir -p "${SVBOOT_ROOT}/lib/modules"
       cp -a "${VRAM_STAGE}/lib/modules/"* "${SVBOOT_ROOT}/lib/modules/"
-      (cd "${SVBOOT_ROOT}" && find . | cpio -o -H newc --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/repacked_vram.cpio.lz4")
+      (cd "${SVBOOT_ROOT}" && find . | cpio -o -H newc -R 0:0 --quiet | lz4 -l -12 --favor-decSpeed > "${WORKDIR}/repacked_vram.cpio.lz4")
 
       python3 "${TOOLS_DIR}/mkbootimg/mkbootimg.py" \
         --header_version 4 \
