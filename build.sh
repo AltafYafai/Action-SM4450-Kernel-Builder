@@ -218,6 +218,13 @@ build_oot_module() {
   local required="${2:-false}"
   shift 2
   local mod_dir="${WORKDIR}/modules/${rel_dir}"
+  local m_arg="${mod_dir}"
+  # Kbuilds using $(srctree)/$(src) require M to be relative to ${WORKDIR}/kernel
+  case "${rel_dir}" in
+    qcom/opensource/dataipa/*|qcom/opensource/datarmnet/*|qcom/opensource/datarmnet-ext/*)
+      m_arg="../modules/${rel_dir}"
+      ;;
+  esac
   if [ ! -d "${mod_dir}" ]; then
     if [ "${required}" = "true" ]; then
       die "Required OOT module directory missing: ${mod_dir}"
@@ -225,7 +232,7 @@ build_oot_module() {
     return 0
   fi
 
-  log "Building OOT module: ${rel_dir}..."
+  log "Building OOT module: ${rel_dir} (M=${m_arg})..."
   local sym_args=()
   if [ -n "${EXTRA_SYMS}" ]; then
     sym_args=("KBUILD_EXTRA_SYMBOLS=${EXTRA_SYMS}")
@@ -233,13 +240,13 @@ build_oot_module() {
 
   if make -j"${JOBS}" "${MAKE_ARGS[@]}" \
     KERNEL_SRC="${WORKDIR}/kernel" \
-    M="${mod_dir}" \
+    M="${m_arg}" \
     "${sym_args[@]}" \
     "$@" \
     modules; then
     make -j"${JOBS}" "${MAKE_ARGS[@]}" \
       KERNEL_SRC="${WORKDIR}/kernel" \
-      M="${mod_dir}" \
+      M="${m_arg}" \
       "${sym_args[@]}" \
       "$@" \
       INSTALL_MOD_STRIP=1 \

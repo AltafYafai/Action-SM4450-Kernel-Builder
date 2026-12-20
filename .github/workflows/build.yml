@@ -89,8 +89,9 @@ jobs:
           path: work/toolchain
           key: sm4450-clang-r536225
 
-      - name: Cache ccache
-        uses: actions/cache@v4
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.ccache
           key: sm4450-aospa-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
@@ -118,6 +119,13 @@ jobs:
         run: |
           chmod +x build.sh
           ./build.sh
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: sm4450-aospa-ccache-${{ inputs.variant }}-${{ inputs.lto_mode }}-${{ github.run_id }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
