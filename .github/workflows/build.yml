@@ -73,13 +73,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Maximize runner disk space & add 8 GB swap
+      - name: Maximize runner disk space & ensure 8 GB swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
-          sudo fallocate -l 8G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          sudo swapoff -a || true
+          sudo fallocate -l 8G /swapfile_lto
+          sudo chmod 600 /swapfile_lto
+          sudo mkswap /swapfile_lto
+          sudo swapon /swapfile_lto
           free -h
           df -h
 
@@ -134,6 +135,7 @@ jobs:
 
       - name: Save ccache
         if: always()
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/.ccache
