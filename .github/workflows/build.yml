@@ -51,6 +51,11 @@ on:
         required: true
         default: true
         type: boolean
+      enable_ksu_susfs:
+        description: 'Build with latest KernelSU-Next (dev-susfs) + susfs4ksu (gki-android15-6.6)'
+        required: true
+        default: true
+        type: boolean
       localversion:
         description: 'Kernel LOCALVERSION suffix'
         required: false
@@ -126,6 +131,7 @@ jobs:
           STRICT_DLKM_MODULES: ${{ inputs.strict_dlkm_modules }}
           LTO_MODE: ${{ inputs.lto_mode }}
           STRIP_DEBUG: ${{ inputs.strip_debug }}
+          ENABLE_KSU_SUSFS: ${{ inputs.enable_ksu_susfs }}
           CLANG_TAG: clang-r596125
           CLANG_REF: refs/tags/android-17.0.0_r2
           LOCALVERSION_STR: ${{ inputs.localversion }}
@@ -160,7 +166,7 @@ jobs:
           tag_name: build-aospa-${{ inputs.device_name }}-${{ inputs.variant }}-${{ github.run_number }}
           name: "SM4450 AOSPA (${{ inputs.device_name }} / ${{ inputs.variant }}) #${{ github.run_number }}"
           body: |
-            Automated **AOSPA calcite-6.6** SM4450 kernel build (`clang-r596125` / LTO: `${{ inputs.lto_mode }}` / strip_debug: `${{ inputs.strip_debug }}`) from:
+            Automated **AOSPA calcite-6.6** SM4450 kernel build (`clang-r596125` / LTO: `${{ inputs.lto_mode }}` / strip_debug: `${{ inputs.strip_debug }}` / ksu_susfs: `${{ inputs.enable_ksu_susfs }}`) from:
             - `AltafYafai/android_kernel_xiaomi_sm4450` (`${{ inputs.branch }}`)
             - `AltafYafai/android_kernel_xiaomi_sm4450-devicetrees` (`${{ inputs.branch }}`)
             - `AltafYafai/android_kernel_xiaomi_sm4450-modules` (`${{ inputs.branch }}`)
