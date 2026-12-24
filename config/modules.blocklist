@@ -61,3 +61,31 @@ blocklist vsock
 blocklist vsock_diag
 blocklist xc4000
 blocklist xc5000
+
+# Unused debug / tracing DLKMs (safe to blocklist; saves RAM & boot time)
+blocklist coresight
+blocklist coresight-csr
+blocklist coresight-cti
+blocklist coresight-dummy
+blocklist coresight-funnel
+blocklist coresight-qmi
+blocklist coresight-remote-etm
+blocklist coresight-replicator
+blocklist coresight-stm
+blocklist coresight-tgu
+blocklist coresight-tmc
+blocklist coresight-tmc-sec
+blocklist coresight-tpda
+blocklist coresight-tpdm
+blocklist debugcc-parrot
+blocklist debugcc-sm4450
+blocklist pmic-glink-debug
+blocklist qcom_iommu_debug
+blocklist qcom_va_minidump
+blocklist qti_battery_debug
+blocklist spmi-pmic-arb-debug
+blocklist stm_console
+blocklist stm_core
+blocklist stm_ftrace
+blocklist stm_p_basic
+blocklist stm_p_ost
