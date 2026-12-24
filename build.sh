@@ -246,8 +246,13 @@ make "${MAKE_ARGS[@]}" olddefconfig
 
 KVER="$(make -s "${MAKE_ARGS[@]}" kernelrelease)"
 log "Kernel release: ${KVER}"
-case "${KVER}" in
-  *+) die "Kernel release '${KVER}' unexpectedly ends with '+'" ;;
+case "${LOCALVERSION_STR}" in
+  *+) ;;
+  *)
+    case "${KVER}" in
+      *+) die "Kernel release '${KVER}' unexpectedly ends with '+'" ;;
+    esac
+    ;;
 esac
 
 # 4. Build Kernel Image, DTBs, and In-Tree Modules
