@@ -33,7 +33,7 @@ STRIP_DEBUG="${STRIP_DEBUG:-true}"               # Drop DWARF5/BTF/KASAN_HW_TAGS
 ENABLE_KSU_SUSFS="${ENABLE_KSU_SUSFS:-true}"     # Integrate KernelSU-Next (dev-susfs) + susfs4ksu (gki-android15-6.6)
 KSU_NEXT_BRANCH="${KSU_NEXT_BRANCH:-dev-susfs}"
 SUSFS_BRANCH="${SUSFS_BRANCH:-gki-android15-6.6}"
-LOCALVERSION_STR="${LOCALVERSION_STR:--MiaKhalifa}"
+LOCALVERSION_STR="${LOCALVERSION_STR:--Sky-Perf+}"
 CLANG_TAG="${CLANG_TAG:-clang-r596125}"
 CLANG_REF="${CLANG_REF:-refs/tags/android-17.0.0_r2}"
 
@@ -871,7 +871,7 @@ mkdir -p "${AK3_WORK}/vendor_ramdisk_modules"
 cp -a "${VRAM_STAGE}/lib/modules/"* "${AK3_WORK}/vendor_ramdisk_modules/"
 
 TIMESTAMP="$(date -u +%Y%m%d-%H%M)"
-ZIP_NAME="MiaKhalifa-AOSPA-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
+ZIP_NAME="Sky-Perf+-AOSPA-${DEVICE_NAME}-${VARIANT}-${KVER}-${TIMESTAMP}.zip"
 
 (cd "${AK3_WORK}" && zip -r9 "${DIST_DIR}/${ZIP_NAME}" . -x '*.git*')
 

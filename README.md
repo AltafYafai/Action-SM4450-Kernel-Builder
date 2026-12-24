@@ -31,7 +31,7 @@ chmod +x build.sh
 VARIANT=perf ./build.sh
 ```
 Outputs are written to `dist/`:
-- `MiaKhalifa-AOSPA-sky-*.zip` (AnyKernel3 flashable zip: `Image` + `system_dlkm.img` + `vendor_dlkm.img` + `vendor_ramdisk_modules`)
+- `Sky-Perf+-AOSPA-sky-*.zip` (AnyKernel3 flashable zip: `Image` + `system_dlkm.img` + `vendor_dlkm.img` + `vendor_ramdisk_modules`)
 - `boot.img` (GKI boot v4)
 - `vendor_boot.img` (vendor_boot v4 with AOSPA cmdline & `.ko`-suffixed `modules.load`)
 - `vendor_dlkm.img` (verified `ext4`, ordered 238-entry `modules.load`, `system_dlkm.modules.blocklist`)

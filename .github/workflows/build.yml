@@ -59,7 +59,7 @@ on:
       localversion:
         description: 'Kernel LOCALVERSION suffix'
         required: false
-        default: '-MiaKhalifa'
+        default: '-Sky-Perf+'
         type: string
       stock_boot_url:
         description: 'Optional URL to stock AOSPA boot.img (preserves ramdisk via AOSP mkbootimg)'
