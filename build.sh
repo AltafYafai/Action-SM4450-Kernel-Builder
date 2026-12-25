@@ -30,9 +30,8 @@ BUILD_OOT_MODULES="${BUILD_OOT_MODULES:-true}"
 STRICT_DLKM_MODULES="${STRICT_DLKM_MODULES:-true}"
 LTO_MODE="${LTO_MODE:-full}"                     # full | thin | none
 STRIP_DEBUG="${STRIP_DEBUG:-true}"               # Drop DWARF5/BTF/KASAN_HW_TAGS/UBSAN (SM4450 lacks MTE; keeps CFI/MODVERSIONS)
-ENABLE_KSU_SUSFS="${ENABLE_KSU_SUSFS:-true}"     # Integrate KernelSU-Next (dev-susfs) + susfs4ksu (gki-android15-6.6)
-KSU_NEXT_BRANCH="${KSU_NEXT_BRANCH:-dev-susfs}"
-SUSFS_BRANCH="${SUSFS_BRANCH:-gki-android15-6.6}"
+ENABLE_KOWSU="${ENABLE_KOWSU:-true}"             # Integrate KowSU (KOWX712/KernelSU) as default root
+KOWSU_BRANCH="${KOWSU_BRANCH:-master}"
 LOCALVERSION_STR="${LOCALVERSION_STR:--Sky-Perf+}"
 CLANG_TAG="${CLANG_TAG:-clang-r596125}"
 CLANG_REF="${CLANG_REF:-refs/tags/android-17.0.0_r2}"
@@ -114,20 +113,11 @@ void (*const __used __kcfi_ref_idmap_cpu_replace_ttbr1)(phys_addr_t) = idmap_cpu
 CEOF
 fi
 
-# 2b. Optional KernelSU-Next (dev-susfs) + SUSFS (gki-android15-6.6) integration
-if [ "${ENABLE_KSU_SUSFS}" = "true" ]; then
-  log "Integrating KernelSU-Next (${KSU_NEXT_BRANCH}) + susfs4ksu (${SUSFS_BRANCH})..."
-  if [ ! -d "${WORKDIR}/susfs4ksu/.git" ]; then
-    git clone --depth=1 --single-branch -b "${SUSFS_BRANCH}" \
-      https://gitlab.com/simonpunk/susfs4ksu.git "${WORKDIR}/susfs4ksu"
-  fi
-  cp -rf "${WORKDIR}/susfs4ksu/kernel_patches/fs/." "${WORKDIR}/kernel/fs/"
-  cp -rf "${WORKDIR}/susfs4ksu/kernel_patches/include/linux/." "${WORKDIR}/kernel/include/linux/"
-  SUSFS_PATCH="${WORKDIR}/susfs4ksu/kernel_patches/50_add_susfs_in_${SUSFS_BRANCH}.patch"
-  [ -f "${SUSFS_PATCH}" ] || die "SUSFS patch not found: ${SUSFS_PATCH}"
-  patch -p1 --forward < "${SUSFS_PATCH}" || die "Failed to apply ${SUSFS_PATCH}"
-  curl -LSs "https://raw.githubusercontent.com/pershoot/KernelSU-Next/refs/heads/${KSU_NEXT_BRANCH}/kernel/setup.sh" \
-    | bash -s "${KSU_NEXT_BRANCH}"
+# 2b. Optional KowSU (KOWX712/KernelSU) integration
+if [ "${ENABLE_KOWSU}" = "true" ]; then
+  log "Integrating KowSU (KOWX712/KernelSU @ ${KOWSU_BRANCH})..."
+  curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/${KOWSU_BRANCH}/kernel/setup.sh" \
+    | bash -s "${KOWSU_BRANCH}"
 fi
 
 # 3. Configure kernel (GKI base + vendor/parrot_<variant>.config — matches AOSPA Suvkernel-3.0)
@@ -222,24 +212,10 @@ fi
   --set-str LOCALVERSION "${LOCALVERSION_STR}" \
   --disable LOCALVERSION_AUTO
 
-if [ "${ENABLE_KSU_SUSFS}" = "true" ]; then
-  log "Enabling KernelSU-Next + SUSFS Kconfig options..."
+if [ "${ENABLE_KOWSU}" = "true" ]; then
+  log "Enabling KowSU Kconfig option..."
   ./scripts/config --file "${OUT_DIR}/.config" \
-    --enable KSU \
-    --enable KSU_SUSFS \
-    --enable KSU_SUSFS_SUS_PATH \
-    --enable KSU_SUSFS_SUS_MOUNT \
-    --enable KSU_SUSFS_SUS_KSTAT \
-    --enable KSU_SUSFS_SPOOF_UNAME \
-    --enable KSU_SUSFS_ENABLE_LOG \
-    --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-    --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-    --enable KSU_SUSFS_OPEN_REDIRECT \
-    --enable KSU_SUSFS_SUS_MAP \
-    --enable KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT \
-    --enable KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT \
-    --enable KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT \
-    --enable KSU_SUSFS_TRY_UMOUNT
+    --enable KSU
 fi
 
 make "${MAKE_ARGS[@]}" olddefconfig
