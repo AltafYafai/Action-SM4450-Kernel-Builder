@@ -18,6 +18,11 @@ on:
         required: false
         default: ''
         type: string
+      modules_branch:
+        description: 'Optional override branch for modules repo only (defaults to branch input)'
+        required: false
+        default: ''
+        type: string
       variant:
         description: 'Kernel config variant'
         required: true
@@ -129,7 +134,7 @@ jobs:
         env:
           KERNEL_BRANCH: ${{ inputs.kernel_branch || inputs.branch }}
           DTS_BRANCH: ${{ inputs.dts_branch || inputs.branch }}
-          MODULES_BRANCH: ${{ inputs.branch }}
+          MODULES_BRANCH: ${{ inputs.modules_branch || inputs.branch }}
           VARIANT: ${{ inputs.variant }}
           DEVICE_NAME: ${{ inputs.device_name }}
           BUILD_OOT_MODULES: ${{ inputs.build_oot_modules }}
