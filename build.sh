@@ -847,6 +847,7 @@ rm -rf "${AK3_WORK}"
 cp -r "${WORKDIR}/AnyKernel3" "${AK3_WORK}"
 rm -rf "${AK3_WORK}/.git"
 cp "${BUILDER_DIR}/anykernel.sh" "${AK3_WORK}/anykernel.sh"
+cp "${BUILDER_DIR}/banner" "${AK3_WORK}/banner"
 cp "${IMAGE_PATH}" "${AK3_WORK}/Image"
 if [ -f "${DIST_DIR}/dtbo.img" ]; then
   cp "${DIST_DIR}/dtbo.img" "${AK3_WORK}/dtbo.img"
