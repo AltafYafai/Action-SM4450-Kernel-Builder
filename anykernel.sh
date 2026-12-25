@@ -82,6 +82,32 @@ flash_dlkm_safe() {
 flash_dlkm_safe system_dlkm;
 flash_dlkm_safe vendor_dlkm;
 
+# 1b. Flash dtbo.img if bundled (keeps DT polarity/bindings matched with kernel drivers)
+if [ -f "$AKHOME/dtbo.img" ]; then
+  dtbo_block=""
+  for path in /dev/block/by-name /dev/block/bootdevice/by-name; do
+    for name in dtbo "dtbo$SLOT"; do
+      if [ -e "$path/$name" ]; then
+        dtbo_block="$path/$name"
+        break 2
+      fi
+    done
+  done
+  if [ -n "$dtbo_block" ]; then
+    dtbo_img_sz=$(wc -c < "$AKHOME/dtbo.img")
+    dtbo_part_sz=$(blockdev --getsize64 "$dtbo_block" 2>/dev/null || echo 0)
+    if [ "$dtbo_part_sz" -gt 0 ] && [ "$dtbo_img_sz" -gt "$dtbo_part_sz" ]; then
+      abort "- dtbo.img ($dtbo_img_sz bytes) exceeds partition size ($dtbo_part_sz bytes)."
+    fi
+    ui_print " " "Flashing dtbo ($dtbo_img_sz bytes) to $dtbo_block..."
+    blockdev --setrw "$dtbo_block" 2>/dev/null || true
+    dd if="$AKHOME/dtbo.img" of="$dtbo_block" bs=1048576 || abort "- Failed to write dtbo.img!"
+    sync
+  else
+    ui_print " " "Warning: dtbo partition not found; skipping."
+  fi
+fi
+
 # 2. Boot install (preserves existing boot ramdisk if present; flash_generic calls are no-ops once *_flashed exist)
 split_boot
 if [ -f "split_img/ramdisk.cpio" ]; then
