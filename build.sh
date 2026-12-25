@@ -116,8 +116,10 @@ fi
 # 2b. Optional KowSU (KOWX712/KernelSU) integration
 if [ "${ENABLE_KOWSU}" = "true" ]; then
   log "Integrating KowSU (KOWX712/KernelSU @ ${KOWSU_BRANCH})..."
-  curl -LSs "https://raw.githubusercontent.com/KOWX712/KernelSU/refs/heads/${KOWSU_BRANCH}/kernel/setup.sh" \
-    | bash -s "${KOWSU_BRANCH}"
+  rm -rf "${WORKDIR}/kernel/KernelSU"
+  git clone --depth=1 --single-branch -b "${KOWSU_BRANCH}" \
+    "https://github.com/KOWX712/KernelSU.git" "${WORKDIR}/kernel/KernelSU"
+  bash "${WORKDIR}/kernel/KernelSU/kernel/setup.sh" "${KOWSU_BRANCH}"
 fi
 
 # 3. Configure kernel (GKI base + vendor/parrot_<variant>.config — matches AOSPA Suvkernel-3.0)
@@ -421,8 +423,8 @@ IMAGE_PATH="${OUT_DIR}/arch/arm64/boot/Image"
 [ -f "${IMAGE_PATH}" ] || die "Kernel Image not found at ${IMAGE_PATH}"
 cp "${IMAGE_PATH}" "${DIST_DIR}/Image"
 
-# Collect device-specific top-level DTBs & DTBOs
-find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+# Collect device-specific DTBs & DTBOs (including display/audio/camera subdirs)
+find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
   find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 fi
