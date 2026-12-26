@@ -423,10 +423,11 @@ IMAGE_PATH="${OUT_DIR}/arch/arm64/boot/Image"
 [ -f "${IMAGE_PATH}" ] || die "Kernel Image not found at ${IMAGE_PATH}"
 cp "${IMAGE_PATH}" "${DIST_DIR}/Image"
 
-# Collect device-specific DTBs & DTBOs (including display/audio/camera subdirs)
-find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+# Collect device-specific DTBs & all compiled DTBOs (shared ravelin base overlays + display/audio/camera/etc. subdirs)
+find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -type f -name "*${DEVICE_NAME}*.dtb" -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -type f -name "*.dtbo" -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
-  find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
+  find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
 fi
 if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
   find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
@@ -462,7 +463,8 @@ while IFS= read -r -d '' f; do
 done < <(find "${DIST_DIR}/dtbs" -maxdepth 1 -type f -name "*.dtbo" -print0 | sort -z)
 
 if [ "${#DTBO_FILES[@]}" -gt 0 ]; then
-  log "Building dtbo.img (${#DTBO_FILES[@]} overlays)..."
+  log "Building dtbo.img (${#DTBO_FILES[@]} overlays):"
+  printf '  - %s\n' "${DTBO_FILES[@]##*/}"
   python3 "${TOOLS_DIR}/mkdtboimg.py" create "${DIST_DIR}/dtbo.img" --page_size=4096 "${DTBO_FILES[@]}"
 else
   log "Warning: No .dtbo files found; skipping dtbo.img"
