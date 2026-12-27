@@ -423,21 +423,30 @@ IMAGE_PATH="${OUT_DIR}/arch/arm64/boot/Image"
 [ -f "${IMAGE_PATH}" ] || die "Kernel Image not found at ${IMAGE_PATH}"
 cp "${IMAGE_PATH}" "${DIST_DIR}/Image"
 
-# Collect device-specific DTBs & all compiled DTBOs (shared ravelin base overlays + display/audio/camera/etc. subdirs)
-find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -type f -name "*${DEVICE_NAME}*.dtb" -exec cp {} "${DIST_DIR}/dtbs/" \; || true
-find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -type f -name "*.dtbo" -exec cp {} "${DIST_DIR}/dtbs/" \; || true
-if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
-  find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \( -name "*${DEVICE_NAME}*.dtb" -o -name "*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
-fi
-if [ -z "$(ls -A "${DIST_DIR}/dtbs" 2>/dev/null)" ]; then
-  find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) -exec cp {} "${DIST_DIR}/dtbs/" \; || true
-fi
+# Collect device-specific base DTBs/board DTBOs and techpack DTBOs
+DTB_BASE_DIR="${WORKDIR}/dtbs_base"
+DTB_TECHPACK_DIR="${WORKDIR}/dtbs_techpack"
+DTB_MERGED_DIR="${WORKDIR}/dtbs_merged"
+rm -rf "${DTB_BASE_DIR}" "${DTB_TECHPACK_DIR}" "${DTB_MERGED_DIR}"
+mkdir -p "${DTB_BASE_DIR}" "${DTB_TECHPACK_DIR}" "${DTB_MERGED_DIR}"
 
-if ls "${DIST_DIR}/dtbs/"*.dtb >/dev/null 2>&1; then
-  cat "${DIST_DIR}/dtbs/"*.dtb > "${DIST_DIR}/dtb"
-fi
+find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \
+  \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*-overlay.dtbo" \) \
+  -exec cp {} "${DTB_BASE_DIR}/" \; || true
+find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -mindepth 2 -type f -name "*.dtbo" \
+  -exec cp {} "${DTB_TECHPACK_DIR}/" \; || true
 
-tar -C "${MOD_STAGE}" -czf "${DIST_DIR}/modules.tar.gz" .
+# Fallbacks if no device-specific base DTBs exist
+if [ -z "$(ls -A "${DTB_BASE_DIR}" 2>/dev/null)" ]; then
+  find "${OUT_DIR}/arch/arm64/boot/dts/vendor" -type f \
+    \( -name "*${DEVICE_NAME}*.dtb" -o -name "*${DEVICE_NAME}*-overlay.dtbo" \) \
+    -exec cp {} "${DTB_BASE_DIR}/" \; || true
+fi
+if [ -z "$(ls -A "${DTB_BASE_DIR}" 2>/dev/null)" ]; then
+  find "${OUT_DIR}/arch/arm64/boot/dts/vendor/qcom" -maxdepth 1 -type f \
+    \( -name "*parrot*.dtb" -o -name "*parrot*.dtbo" \) \
+    -exec cp {} "${DTB_BASE_DIR}/" \; || true
+fi
 
 # 8. Build AOSP tools & partition images
 TOOLS_DIR="${WORKDIR}/mkboot_tools"
@@ -456,14 +465,47 @@ if [ ! -f "${TOOLS_DIR}/mkdtboimg.py" ]; then
   chmod +x "${TOOLS_DIR}/mkdtboimg.py"
 fi
 
-# 8a. dtbo.img
+if [ ! -x "${TOOLS_DIR}/dtc/fdtoverlaymerge" ]; then
+  log "Building fdtoverlaymerge from LineageOS/android_external_dtc..."
+  rm -rf "${TOOLS_DIR}/dtc"
+  git clone --depth=1 --single-branch "https://github.com/LineageOS/android_external_dtc.git" "${TOOLS_DIR}/dtc"
+  make -C "${TOOLS_DIR}/dtc" -j"${JOBS}" NO_PYTHON=1 fdtoverlaymerge fdtoverlay fdtget fdtput
+fi
+
+if [ ! -f "${TOOLS_DIR}/merge_dtbs.py" ]; then
+  log "Fetching LineageOS merge_dtbs.py..."
+  curl -fsSL "https://raw.githubusercontent.com/LineageOS/android_vendor_lineage/lineage-22.2/build/tools/merge_dtbs.py" \
+    -o "${TOOLS_DIR}/merge_dtbs.py"
+  chmod +x "${TOOLS_DIR}/merge_dtbs.py"
+fi
+
+# Merge base DTBs/board DTBOs with matching techpack overlays (matches Android/AOSPA dtbo.img layout)
+if [ -n "$(ls -A "${DTB_BASE_DIR}" 2>/dev/null)" ] && [ -n "$(ls -A "${DTB_TECHPACK_DIR}" 2>/dev/null)" ]; then
+  log "Merging base DTBs/DTBOs with techpack overlays via merge_dtbs.py..."
+  PATH="${TOOLS_DIR}/dtc:${PATH}" python3 "${TOOLS_DIR}/merge_dtbs.py" \
+    --base "${DTB_BASE_DIR}" \
+    --techpack "${DTB_TECHPACK_DIR}" \
+    --out "${DTB_MERGED_DIR}"
+  cp -a "${DTB_MERGED_DIR}/"* "${DIST_DIR}/dtbs/"
+else
+  log "Warning: Missing base or techpack DTBs/DTBOs; copying unmerged files."
+  cp -a "${DTB_BASE_DIR}/"* "${DIST_DIR}/dtbs/" 2>/dev/null || true
+fi
+
+if ls "${DIST_DIR}/dtbs/"*.dtb >/dev/null 2>&1; then
+  cat "${DIST_DIR}/dtbs/"*.dtb > "${DIST_DIR}/dtb"
+fi
+
+tar -C "${MOD_STAGE}" -czf "${DIST_DIR}/modules.tar.gz" .
+
+# 8a. dtbo.img (only merged board overlays)
 DTBO_FILES=()
 while IFS= read -r -d '' f; do
   DTBO_FILES+=("$f")
 done < <(find "${DIST_DIR}/dtbs" -maxdepth 1 -type f -name "*.dtbo" -print0 | sort -z)
 
 if [ "${#DTBO_FILES[@]}" -gt 0 ]; then
-  log "Building dtbo.img (${#DTBO_FILES[@]} overlays):"
+  log "Building dtbo.img (${#DTBO_FILES[@]} merged overlays):"
   printf '  - %s\n' "${DTBO_FILES[@]##*/}"
   python3 "${TOOLS_DIR}/mkdtboimg.py" create "${DIST_DIR}/dtbo.img" --page_size=4096 "${DTBO_FILES[@]}"
 else
