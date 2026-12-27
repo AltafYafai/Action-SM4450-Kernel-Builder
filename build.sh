@@ -479,6 +479,9 @@ if [ ! -f "${TOOLS_DIR}/merge_dtbs.py" ]; then
   chmod +x "${TOOLS_DIR}/merge_dtbs.py"
 fi
 
+# Patch optional ufdt_apply_overlay check to skip if ufdt_apply_overlay isn't installed
+sed -i "s/cmd = \['ufdt_apply_overlay', base.filename, dtbo.filename, '\/dev\/null'\]/if not shutil.which('ufdt_apply_overlay'): return; cmd = ['ufdt_apply_overlay', base.filename, dtbo.filename, '\/dev\/null']/" "${TOOLS_DIR}/merge_dtbs.py"
+
 # Merge base DTBs/board DTBOs with matching techpack overlays (matches Android/AOSPA dtbo.img layout)
 if [ -n "$(ls -A "${DTB_BASE_DIR}" 2>/dev/null)" ] && [ -n "$(ls -A "${DTB_TECHPACK_DIR}" 2>/dev/null)" ]; then
   log "Merging base DTBs/DTBOs with techpack overlays via merge_dtbs.py..."
