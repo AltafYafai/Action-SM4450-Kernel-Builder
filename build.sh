@@ -469,7 +469,7 @@ if [ ! -x "${TOOLS_DIR}/dtc/fdtoverlaymerge" ]; then
   log "Building fdtoverlaymerge from LineageOS/android_external_dtc..."
   rm -rf "${TOOLS_DIR}/dtc"
   git clone --depth=1 --single-branch "https://github.com/LineageOS/android_external_dtc.git" "${TOOLS_DIR}/dtc"
-  make -C "${TOOLS_DIR}/dtc" -j"${JOBS}" NO_PYTHON=1 fdtoverlaymerge fdtoverlay fdtget fdtput
+  make -C "${TOOLS_DIR}/dtc" -j"${JOBS}" NO_PYTHON=1 EXTRA_CFLAGS="-Wno-error" fdtoverlaymerge fdtoverlay fdtget fdtput
 fi
 
 if [ ! -f "${TOOLS_DIR}/merge_dtbs.py" ]; then
