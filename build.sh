@@ -887,7 +887,7 @@ else
     --output "${DIST_DIR}/boot.img"
 fi
 
-# 9. Build AnyKernel3 flashable zip (Image + dtbo.img + system_dlkm.img + vendor_dlkm.img + vendor_ramdisk_modules)
+# 9. Build AnyKernel3 flashable zip (Image + system_dlkm.img + vendor_dlkm.img + vendor_ramdisk_modules; preserves ROM dtb/dtbo)
 log "Packaging AnyKernel3 flashable zip..."
 AK3_WORK="${WORKDIR}/ak3_pkg"
 rm -rf "${AK3_WORK}"
@@ -896,9 +896,6 @@ rm -rf "${AK3_WORK}/.git"
 cp "${BUILDER_DIR}/anykernel.sh" "${AK3_WORK}/anykernel.sh"
 cp "${BUILDER_DIR}/banner" "${AK3_WORK}/banner"
 cp "${IMAGE_PATH}" "${AK3_WORK}/Image"
-if [ -f "${DIST_DIR}/dtbo.img" ]; then
-  cp "${DIST_DIR}/dtbo.img" "${AK3_WORK}/dtbo.img"
-fi
 cp "${DIST_DIR}/system_dlkm.img" "${AK3_WORK}/system_dlkm.img"
 cp "${DIST_DIR}/vendor_dlkm.img" "${AK3_WORK}/vendor_dlkm.img"
 mkdir -p "${AK3_WORK}/vendor_ramdisk_modules"
